@@ -59,6 +59,7 @@ class _ChatScreenState extends State<ChatScreen> {
             onStop: controller.stopStreaming,
             colors: colors,
             loading: controller.loading,
+            enableImageAttachment: widget.config.enableImageAttachment,
           ),
         ],
       ),

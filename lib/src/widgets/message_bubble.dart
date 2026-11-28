@@ -1,3 +1,5 @@
+import 'dart:ui';
+
 import 'package:flutter/material.dart';
 import 'package:gpt_markdown/gpt_markdown.dart';
 
@@ -54,12 +56,21 @@ class MessageBubble extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (isUser)
-              Text(
-                message.text,
-                style: TextStyle(color: colors.text, fontSize: 14, height: 1.4),
-              )
-            else ...[
+            if (isUser) ...[
+              if (message.images.isNotEmpty)
+                _UserImages(images: message.images, colors: colors),
+              if (message.images.isNotEmpty && message.text.isNotEmpty)
+                const SizedBox(height: 6),
+              if (message.text.isNotEmpty || message.images.isEmpty)
+                Text(
+                  message.text,
+                  style: TextStyle(
+                    color: colors.text,
+                    fontSize: 14,
+                    height: 1.4,
+                  ),
+                ),
+            ] else ...[
               // 조사 단계: 본문 전에는 펼쳐서, 본문이 오면 한 줄 요약으로
               if (message.steps.isNotEmpty)
                 ResearchSteps(
@@ -306,6 +317,190 @@ class _SourceImage extends StatelessWidget {
             errorBuilder: (context, error, stack) => const SizedBox.shrink(),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// 사용자 메시지에 첨부된 이미지 썸네일 (탭하면 블러 오버레이로 크게 보기)
+class _UserImages extends StatelessWidget {
+  const _UserImages({required this.images, required this.colors});
+
+  final List<ChatImageAttachment> images;
+  final GistChatbotColors colors;
+
+  @override
+  Widget build(BuildContext context) {
+    if (images.length == 1) {
+      final image = images.single;
+      return _buildTile(
+        context,
+        image,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 220, maxHeight: 220),
+          child: Image.memory(
+            image.bytes,
+            fit: BoxFit.cover,
+            gaplessPlayback: true,
+            errorBuilder: (_, _, _) => _brokenPlaceholder(80),
+          ),
+        ),
+      );
+    }
+
+    return Wrap(
+      spacing: 6,
+      runSpacing: 6,
+      children: [
+        for (final image in images)
+          _buildTile(
+            context,
+            image,
+            child: SizedBox(
+              width: 76,
+              height: 76,
+              child: Image.memory(
+                image.bytes,
+                fit: BoxFit.cover,
+                gaplessPlayback: true,
+                errorBuilder: (_, _, _) => _brokenPlaceholder(76),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildTile(
+    BuildContext context,
+    ChatImageAttachment image, {
+    required Widget child,
+  }) {
+    return Semantics(
+      button: true,
+      label: '첨부 이미지 크게 보기',
+      child: Pressable(
+        onTap: () => _openImageOverlay(context, image),
+        pressedScale: 0.97,
+        child: Container(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: colors.border),
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(9),
+            child: child,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _brokenPlaceholder(double size) => SizedBox(
+    width: size,
+    height: size,
+    child: ColoredBox(
+      color: colors.border.withValues(alpha: 0.35),
+      child: Icon(Icons.image_outlined, size: 22, color: colors.textSecondary),
+    ),
+  );
+
+  void _openImageOverlay(BuildContext context, ChatImageAttachment image) {
+    Navigator.of(context, rootNavigator: true).push(
+      PageRouteBuilder<void>(
+        opaque: false,
+        barrierDismissible: true,
+        transitionDuration: const Duration(milliseconds: 160),
+        reverseTransitionDuration: const Duration(milliseconds: 140),
+        pageBuilder: (context, animation, _) =>
+            _ImagePreviewOverlay(image: image, animation: animation),
+      ),
+    );
+  }
+}
+
+/// 첨부 이미지 확대 오버레이 (ChatPanel과 같은 dim+blur 커스텀 전환)
+class _ImagePreviewOverlay extends StatelessWidget {
+  const _ImagePreviewOverlay({required this.image, required this.animation});
+
+  final ChatImageAttachment image;
+  final Animation<double> animation;
+
+  @override
+  Widget build(BuildContext context) {
+    final curved = CurvedAnimation(parent: animation, curve: Curves.easeOut);
+    return Material(
+      type: MaterialType.transparency,
+      child: Stack(
+        children: [
+          Positioned.fill(
+            child: GestureDetector(
+              onTap: () => Navigator.of(context).pop(),
+              child: AnimatedBuilder(
+                animation: curved,
+                builder: (context, _) {
+                  final v = curved.value;
+                  return BackdropFilter(
+                    filter: ImageFilter.blur(sigmaX: 6 * v, sigmaY: 6 * v),
+                    child: ColoredBox(
+                      color: Colors.black.withValues(alpha: 0.65 * v),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ),
+          FadeTransition(
+            opacity: curved,
+            child: SafeArea(
+              child: Stack(
+                children: [
+                  Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(20),
+                      child: InteractiveViewer(
+                        minScale: 1,
+                        maxScale: 4,
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(14),
+                          child: Image.memory(
+                            image.bytes,
+                            fit: BoxFit.contain,
+                            gaplessPlayback: true,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  Positioned(
+                    top: 12,
+                    right: 12,
+                    child: Tooltip(
+                      message: '닫기',
+                      child: Pressable(
+                        onTap: () => Navigator.of(context).pop(),
+                        pressedScale: 0.90,
+                        child: Container(
+                          width: 36,
+                          height: 36,
+                          decoration: const BoxDecoration(
+                            color: Color(0x990F172A),
+                            shape: BoxShape.circle,
+                          ),
+                          child: const Icon(
+                            Icons.close_rounded,
+                            size: 20,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

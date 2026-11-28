@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gist_chatbot_flutter/src/config/gist_chatbot_config.dart';
@@ -334,6 +337,83 @@ void main() {
         find.bySemanticsLabel('외부 웹 출처: blog.example.com'),
         findsOneWidget,
       );
+    });
+  });
+
+  group('MessageBubble user images', () {
+    const colors = GistChatbotColors();
+    final validPng = Uint8List.fromList(
+      base64Decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==',
+      ),
+    );
+    final attachment = ChatImageAttachment(
+      id: '550e8400-e29b-41d4-a716-446655440010',
+      bytes: validPng,
+      mimeType: 'image/png',
+      name: 'sample.png',
+    );
+
+    testWidgets(
+      'renders image-only user bubble and opens fullscreen preview on tap',
+      (tester) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: MessageBubble(
+                message: ChatMessage(
+                  id: 'u-img',
+                  role: MessageRole.user,
+                  text: '',
+                  images: [attachment],
+                ),
+                colors: colors,
+              ),
+            ),
+          ),
+        );
+
+        expect(find.byType(Image), findsOneWidget);
+        expect(find.byType(Text), findsNothing);
+
+        await tester.tap(find.bySemanticsLabel('첨부 이미지 크게 보기'));
+        await tester.pumpAndSettle();
+
+        expect(find.byType(InteractiveViewer), findsOneWidget);
+        await tester.tap(find.byTooltip('닫기'));
+        await tester.pumpAndSettle();
+        expect(find.byType(InteractiveViewer), findsNothing);
+      },
+    );
+
+    testWidgets('renders multiple thumbnails alongside user text', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: MessageBubble(
+              message: ChatMessage(
+                id: 'u-multi',
+                role: MessageRole.user,
+                text: '두 장 비교해줘',
+                images: [
+                  attachment,
+                  ChatImageAttachment(
+                    id: '550e8400-e29b-41d4-a716-446655440011',
+                    bytes: validPng,
+                    mimeType: 'image/png',
+                  ),
+                ],
+              ),
+              colors: colors,
+            ),
+          ),
+        ),
+      );
+
+      expect(find.byType(Image), findsNWidgets(2));
+      expect(find.text('두 장 비교해줘'), findsOneWidget);
     });
   });
 }
