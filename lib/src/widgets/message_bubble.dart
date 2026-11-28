@@ -1,14 +1,77 @@
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
+import 'package:gpt_markdown/custom_widgets/markdown_config.dart';
 import 'package:gpt_markdown/gpt_markdown.dart';
 
 import '../config/gist_chatbot_config.dart';
 import '../state/chat_message.dart';
+import '../web_uri.dart';
 import 'external_link.dart';
 import 'loading_shimmer.dart';
 import 'pressable.dart';
 import 'research_steps.dart';
+
+/// 답변 본문에 쓰는 인라인 문법.
+///
+/// 서버가 `[cite:N]`을 마크다운 링크로 바꾸므로 `[3]` 같은 번호 표지를 다시 해석하지 않는다.
+/// `<u>` 같은 raw HTML도 그리지 않고 글자로 남긴다.
+/// 기본 링크 문법은 `[3] … [공지](url)`처럼 앞선 대괄호가 있으면 뒤의 실제 링크까지
+/// 한 덩어리로 잡아 본문을 지운다. 링크만 맞는 문법으로 바꿔 넣는다.
+final List<MarkdownComponent> _answerInlineComponents = [
+  _SafeLinkMd(),
+  for (final component in MarkdownComponent.inlineComponents)
+    if (component is! SourceTag &&
+        component is! UnderLineMd &&
+        component is! ATagMd)
+      component,
+];
+
+/// `[문구](url)`만 링크로 본다. 문구 안의 `]`나 주소 안의 공백은 링크가 아니다.
+class _SafeLinkMd extends InlineMd {
+  static final _pattern = RegExp(r'(?<!\!)\[[^\]\n]+\]\([^)\s]+\)');
+  static final _parts = RegExp(r'^\[([^\]\n]+)\]\(([^)\s]+)\)$');
+
+  @override
+  RegExp get exp => _pattern;
+
+  @override
+  InlineSpan span(BuildContext context, String text, GptMarkdownConfig config) {
+    final match = _parts.firstMatch(text);
+    if (match == null) return TextSpan(text: text, style: config.style);
+
+    final linkText = match.group(1)!;
+    final url = match.group(2)!;
+    final theme = GptMarkdownTheme.of(context);
+    final linkStyle = (config.style ?? const TextStyle()).copyWith(
+      color: theme.linkColor,
+      decoration: TextDecoration.underline,
+      decorationColor: theme.linkColor,
+    );
+    final span = TextSpan(
+      children: MarkdownComponent.generate(
+        context,
+        linkText,
+        config.copyWith(style: linkStyle),
+        false,
+      ),
+      style: linkStyle,
+    );
+    final child =
+        config.linkBuilder?.call(
+          context,
+          span,
+          url,
+          config.style ?? const TextStyle(),
+        ) ??
+        Text.rich(span);
+    return WidgetSpan(
+      alignment: PlaceholderAlignment.baseline,
+      baseline: TextBaseline.alphabetic,
+      child: child,
+    );
+  }
+}
 
 /// 메시지 말풍선 (웹 위젯과 동일: user는 primary 10%/25%, assistant는 흰 배경+테두리)
 class MessageBubble extends StatelessWidget {
@@ -134,7 +197,26 @@ class _AssistantMarkdown extends StatelessWidget {
         child: GptMarkdown(
           text,
           style: TextStyle(color: colors.text, fontSize: 14, height: 1.4),
+          inlineComponents: _answerInlineComponents,
+          // 본문 이미지는 http(s)만 불러온다. 다른 스킴은 요청 자체를 만들지 않는다.
+          imageBuilder: (context, url, width, height) {
+            final uri = Uri.tryParse(url.trim());
+            if (uri == null || !isWebUri(uri)) return const SizedBox.shrink();
+            return Image.network(
+              url,
+              width: width,
+              height: height,
+              fit: BoxFit.contain,
+              errorBuilder: (context, error, stack) => const SizedBox.shrink(),
+            );
+          },
           linkBuilder: (context, span, url, style) {
+            // javascript: 같은 주소는 링크처럼 보이지 않게 하고 열지 않는다.
+            if (safeExternalUri(url) == null) {
+              return Text.rich(
+                TextSpan(text: span.toPlainText(), style: style),
+              );
+            }
             return GestureDetector(
               onTap: () => openExternalLink(url),
               child: Text.rich(

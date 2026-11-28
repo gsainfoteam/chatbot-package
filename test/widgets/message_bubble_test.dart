@@ -51,6 +51,96 @@ void main() {
       expect(find.byType(GptMarkdown), findsOneWidget);
     });
 
+    testWidgets(
+      'keeps citation markers and raw HTML as text, and drops unsafe images',
+      (tester) async {
+        await tester.pumpWidget(
+          const MaterialApp(
+            home: Scaffold(
+              body: MessageBubble(
+                message: ChatMessage(
+                  id: 'md',
+                  role: MessageRole.assistant,
+                  text: '조항 [3]과 [cite:1]은 그대로입니다. <u>밑줄</u>',
+                ),
+                colors: colors,
+              ),
+            ),
+          ),
+        );
+
+        final plain = tester
+            .widgetList<RichText>(find.byType(RichText))
+            .map((richText) => richText.text.toPlainText())
+            .join('\n');
+        expect(plain, contains('[3]'));
+        expect(plain, contains('[cite:1]'));
+        expect(plain, contains('<u>밑줄</u>'));
+
+        await tester.pumpWidget(
+          const MaterialApp(
+            home: Scaffold(
+              body: MessageBubble(
+                message: ChatMessage(
+                  id: 'img',
+                  role: MessageRole.assistant,
+                  text: '그림 ![x](javascript:alert(1)) 끝',
+                ),
+                colors: colors,
+              ),
+            ),
+          ),
+        );
+        expect(find.byType(Image), findsNothing);
+        expect(find.textContaining('그림'), findsWidgets);
+        expect(find.textContaining('끝'), findsWidgets);
+      },
+    );
+
+    testWidgets('underlines http(s) links and leaves other schemes as text', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: MessageBubble(
+              message: ChatMessage(
+                id: 'link',
+                role: MessageRole.assistant,
+                text:
+                    '규정 [3]은 [안내](https://example.com/guide)와 '
+                    '[스크립트](javascript:alert(1))',
+              ),
+              colors: colors,
+            ),
+          ),
+        ),
+      );
+
+      bool hasUnderline(InlineSpan span, String text, [TextStyle? inherited]) {
+        if (span is! TextSpan) return false;
+        final style = inherited?.merge(span.style) ?? span.style;
+        if ((span.text ?? '').contains(text) &&
+            style?.decoration == TextDecoration.underline) {
+          return true;
+        }
+        return (span.children ?? const <InlineSpan>[]).any(
+          (child) => hasUnderline(child, text, style),
+        );
+      }
+
+      final rendered = tester
+          .widgetList<RichText>(find.byType(RichText))
+          .map((richText) => richText.text)
+          .toList();
+      final plain = rendered.map((span) => span.toPlainText()).join('\n');
+      // 앞에 번호 표지가 있어도 뒤의 실제 링크는 남는다
+      expect(plain, contains('[3]'));
+      expect(rendered.any((span) => hasUnderline(span, '안내')), isTrue);
+      expect(rendered.any((span) => hasUnderline(span, '스크립트')), isFalse);
+      expect(plain, contains('스크립트'));
+    });
+
     testWidgets('shows loading indicator while streaming placeholder', (
       tester,
     ) async {
