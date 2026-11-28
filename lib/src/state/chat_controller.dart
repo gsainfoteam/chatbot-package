@@ -178,6 +178,11 @@ class ChatController extends ChangeNotifier {
     if (cancelToken.isCancelled) return false;
 
     _endRequest(cancelToken, followUp);
+    final metadataId = response.serverMessageId;
+    final attachMetadataId =
+        metadataId != null &&
+        metadataId.isNotEmpty &&
+        !_isAttachedElsewhere(metadataId, messageId);
     _updateMessage(
       messageId,
       (m) => m.copyWith(
@@ -185,6 +190,7 @@ class ChatController extends ChangeNotifier {
         sources: response.sources,
         // [DONE]으로 끝났으므로 서버가 닫지 않은 단계도 끝난 것으로 본다
         steps: api.settleRunningSteps(response.steps, ResearchStepStatus.done),
+        serverId: attachMetadataId ? metadataId : null,
       ),
     );
     notifyListeners();
@@ -320,6 +326,10 @@ class ChatController extends ChangeNotifier {
         _historyTimeout,
       );
       if (latest == null || latest.id.isEmpty) return;
+      // message_metadata로 이미 정확한 서버 ID를 받았다면 다른 메시지로 덮어쓰지 않는다
+      final idx = _indexOf(localId);
+      final currentServerId = idx >= 0 ? _messages[idx].serverId : null;
+      if (currentServerId != null && latest.id != currentServerId) return;
       // 본문 없이 끝난 요청은 저장되지 않아 이전 답변이 최신으로 조회된다.
       // 그 답변의 ID를 이 답변에 붙이면 피드백이 엉뚱한 메시지로 간다
       if (latest.id == regeneratedFrom) return;
@@ -384,10 +394,14 @@ class ChatController extends ChangeNotifier {
     }
   }
 
-  /// 메시지 전송
-  Future<void> sendMessage(String text) async {
+  /// 메시지 전송 (텍스트만, 이미지만, 또는 텍스트+이미지 모두 허용)
+  Future<void> sendMessage(
+    String text, {
+    List<ChatImageAttachment> images = const [],
+  }) async {
     final trimmed = text.trim();
-    if (trimmed.isEmpty || _loading) return;
+    if ((trimmed.isEmpty && images.isEmpty) || _loading) return;
+    if (images.length > kMaxImageAttachments) return;
     // 입력창에서 막지만, 다른 경로로 들어와도 서버가 길이로 거절할 질문은 보내지 않는다
     // (보내면 400이 나고, 서버 기준 길이는 화면의 글자 수와 다를 수 있다)
     if (api.SendChatRequest.lengthOf(trimmed) >
@@ -395,11 +409,17 @@ class ChatController extends ChangeNotifier {
       return;
     }
 
+    final attached = List<ChatImageAttachment>.unmodifiable(images);
     _rateLimitRetryAt = null;
     _questionLimit = null;
     _questionWindowSeconds = null;
     _messages.add(
-      ChatMessage(id: _uid(), role: MessageRole.user, text: trimmed),
+      ChatMessage(
+        id: _uid(),
+        role: MessageRole.user,
+        text: trimmed,
+        images: attached,
+      ),
     );
     _setLoading(true);
     notifyListeners();
@@ -432,7 +452,7 @@ class ChatController extends ChangeNotifier {
         cancelToken,
         followUp,
         (onChunk, onSteps) => _apiClient.sendChatMessage(
-          api.SendChatRequest(question: trimmed),
+          api.SendChatRequest(question: trimmed, images: attached),
           onChunk: onChunk,
           onSteps: onSteps,
           cancelToken: cancelToken,
@@ -443,10 +463,20 @@ class ChatController extends ChangeNotifier {
       await _syncWithHistory(assistantId);
     } catch (e) {
       if (!_closeFailedRequest(cancelToken, assistantId, followUp)) return;
-      _handleStreamError(e, assistantId, duringSessionSetup: !sessionReady);
+      _handleStreamError(
+        e,
+        assistantId,
+        duringSessionSetup: !sessionReady,
+        hasImages: attached.isNotEmpty,
+      );
       notifyListeners();
 
-      if (sessionReady && _mayBeStored(e)) {
+      // 이미지 첨부 요청은 히스토리의 사용자 메시지에 첨부 식별자가 없어
+      // 텍스트만으로 대조하면 같은 텍스트의 이전 이미지 답변이 잘못 연결될 수 있다.
+      if (sessionReady &&
+          _mayBeStored(e) &&
+          trimmed.isNotEmpty &&
+          attached.isEmpty) {
         await _recoverAnswer(assistantId, trimmed);
       }
     } finally {
@@ -462,6 +492,13 @@ class ChatController extends ChangeNotifier {
     final regenId = _uid();
     final idx = _indexOf(originalMsg.id);
     if (idx < 0) return;
+
+    // 원본 질문에 첨부된 이미지가 있으면 같은 UUID로 다시 전송해야 한다
+    final originalImages =
+        idx > 0 && _messages[idx - 1].role == MessageRole.user
+        ? _messages[idx - 1].images
+        : const <ChatImageAttachment>[];
+
     _messages[idx] = ChatMessage(
       id: regenId,
       role: MessageRole.assistant,
@@ -486,6 +523,7 @@ class ChatController extends ChangeNotifier {
         followUp,
         (onChunk, onSteps) => _apiClient.regenerateAnswer(
           serverId,
+          images: originalImages,
           onChunk: onChunk,
           onSteps: onSteps,
           cancelToken: cancelToken,
@@ -606,6 +644,7 @@ class ChatController extends ChangeNotifier {
     Object e,
     String assistantId, {
     required bool duringSessionSetup,
+    bool hasImages = false,
   }) {
     if (e is StreamCancelledException) return;
 
@@ -656,9 +695,22 @@ class ChatController extends ChangeNotifier {
       return;
     }
 
+    if (e is ChatApiException && e.statusCode == 413) {
+      _replaceWithError(
+        assistantId,
+        '이미지 용량이나 개수 제한을 초과했습니다. 장당 10MB 이하, 최대 $kMaxImageAttachments장까지 첨부할 수 있습니다.',
+      );
+      return;
+    }
+
     if (e is ChatApiException && e.statusCode == 400) {
-      // 질문 요청 자체가 거절됨 (길이 초과 등). 같은 요청을 반복해도 해결되지 않는다
-      _replaceWithError(assistantId, '질문을 처리할 수 없습니다. 입력 내용을 확인해주세요.');
+      // 질문 요청 자체가 거절됨 (길이 초과, 지원하지 않는 이미지 형식 등). 같은 요청을 반복해도 해결되지 않는다
+      _replaceWithError(
+        assistantId,
+        hasImages
+            ? '이미지를 처리할 수 없습니다. JPEG·PNG·WebP 형식의 정적 이미지인지 확인해주세요.'
+            : '질문을 처리할 수 없습니다. 입력 내용을 확인해주세요.',
+      );
       debugPrint('GistChatbot: question rejected - ${e.message}');
       return;
     }

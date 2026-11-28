@@ -1,3 +1,6 @@
+import 'dart:math';
+import 'dart:typed_data';
+
 import '../web_uri.dart';
 
 /// 앱용 세션 발급 요청 (clientType=app, appId 필수)
@@ -187,13 +190,157 @@ class GetMessagesResponse {
   final String? nextCursor;
 }
 
+/// 요청당 첨부 가능한 최대 이미지 수 (백엔드 계약 기준)
+const int kMaxImageAttachments = 3;
+
+/// 이미지 1장당 최대 바이트 크기 (10MiB, 백엔드 계약 기준)
+const int kMaxImageBytes = 10 * 1024 * 1024;
+
+final _uuidRandom = Random.secure();
+
+/// 이미지 첨부용 UUID v4 문자열을 생성한다.
+String generateAttachmentId() {
+  final bytes = List<int>.generate(16, (_) => _uuidRandom.nextInt(256));
+  bytes[6] = (bytes[6] & 0x0F) | 0x40;
+  bytes[8] = (bytes[8] & 0x3F) | 0x80;
+  String hex(int b) => b.toRadixString(16).padLeft(2, '0');
+  final s = [for (final b in bytes) hex(b)].join();
+  return '${s.substring(0, 8)}-${s.substring(8, 12)}-'
+      '${s.substring(12, 16)}-${s.substring(16, 20)}-${s.substring(20, 32)}';
+}
+
+/// 이미지 바이트 검증 오류 유형
+enum ImageValidationError { empty, tooLarge, unsupportedFormat }
+
+/// 바이트 헤더로 정적 JPEG·PNG·WebP 여부를 판별한다.
+///
+/// GIF·HEIC·APNG(`acTL`)·애니메이션 WebP(`ANIM`/`ANMF`/VP8X animation bit) 등
+/// 백엔드가 거부하는 형식은 null을 돌려준다.
+String? detectStaticImageMimeType(Uint8List bytes) {
+  if (bytes.length < 3) return null;
+
+  // JPEG: FF D8 FF
+  if (bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF) {
+    return 'image/jpeg';
+  }
+
+  // PNG: 89 50 4E 47 0D 0A 1A 0A (APNG의 acTL 청크가 있으면 거부)
+  if (bytes.length >= 8 &&
+      bytes[0] == 0x89 &&
+      bytes[1] == 0x50 &&
+      bytes[2] == 0x4E &&
+      bytes[3] == 0x47 &&
+      bytes[4] == 0x0D &&
+      bytes[5] == 0x0A &&
+      bytes[6] == 0x1A &&
+      bytes[7] == 0x0A) {
+    final data = ByteData.sublistView(bytes);
+    var offset = 8;
+    while (offset + 12 <= bytes.length) {
+      final length = data.getUint32(offset, Endian.big);
+      final type = String.fromCharCodes(bytes, offset + 4, offset + 8);
+      if (type == 'acTL') return null;
+      if (type == 'IEND') break;
+      final next = offset + 12 + length;
+      if (next <= offset || next > bytes.length) break;
+      offset = next;
+    }
+    return 'image/png';
+  }
+
+  // WebP: RIFF....WEBP (VP8X 애니메이션 플래그 또는 ANIM/ANMF 청크가 있으면 거부)
+  if (bytes.length >= 12 &&
+      bytes[0] == 0x52 &&
+      bytes[1] == 0x49 &&
+      bytes[2] == 0x46 &&
+      bytes[3] == 0x46 &&
+      bytes[8] == 0x57 &&
+      bytes[9] == 0x45 &&
+      bytes[10] == 0x42 &&
+      bytes[11] == 0x50) {
+    final data = ByteData.sublistView(bytes);
+    var offset = 12;
+    while (offset + 8 <= bytes.length) {
+      final fourCc = String.fromCharCodes(bytes, offset, offset + 4);
+      final chunkSize = data.getUint32(offset + 4, Endian.little);
+      if (fourCc == 'ANIM' || fourCc == 'ANMF') return null;
+      if (fourCc == 'VP8X' && offset + 8 < bytes.length) {
+        final flags = bytes[offset + 8];
+        if ((flags & 0x02) != 0) return null;
+      }
+      final paddedSize = chunkSize + (chunkSize.isOdd ? 1 : 0);
+      final next = offset + 8 + paddedSize;
+      if (next <= offset || next > bytes.length) break;
+      offset = next;
+    }
+    return 'image/webp';
+  }
+
+  return null;
+}
+
+/// 사용자 질문에 첨부하는 이미지 항목
+class ChatImageAttachment {
+  const ChatImageAttachment({
+    required this.id,
+    required this.bytes,
+    required this.mimeType,
+    this.name,
+  });
+
+  /// 백엔드 manifest와 `image_<id>` 파일 필드를 맞추는 UUID
+  final String id;
+  final Uint8List bytes;
+
+  /// 실제 이미지 포맷과 일치하는 MIME 타입 (`image/jpeg` | `image/png` | `image/webp`)
+  final String mimeType;
+  final String? name;
+
+  String get _extension => switch (mimeType) {
+    'image/png' => 'png',
+    'image/webp' => 'webp',
+    _ => 'jpg',
+  };
+
+  /// 멀티파트 업로드 시 파일명. 비어 있으면 UUID와 확장자로 채운다.
+  String get filename {
+    final trimmed = name?.trim();
+    if (trimmed != null && trimmed.isNotEmpty) return trimmed;
+    return '$id.$_extension';
+  }
+
+  /// 바이트 크기와 매직 바이트를 검증해 첨부 객체를 만든다.
+  static ({ChatImageAttachment? attachment, ImageValidationError? error})
+  validate(Uint8List bytes, {String? name, String? id}) {
+    if (bytes.isEmpty) {
+      return (attachment: null, error: ImageValidationError.empty);
+    }
+    if (bytes.length > kMaxImageBytes) {
+      return (attachment: null, error: ImageValidationError.tooLarge);
+    }
+    final mimeType = detectStaticImageMimeType(bytes);
+    if (mimeType == null) {
+      return (attachment: null, error: ImageValidationError.unsupportedFormat);
+    }
+    return (
+      attachment: ChatImageAttachment(
+        id: id ?? generateAttachmentId(),
+        bytes: bytes,
+        mimeType: mimeType,
+        name: name,
+      ),
+      error: null,
+    );
+  }
+}
+
 /// 서버 길이 계산용 (validator.js isLength와 같은 UTF-16 코드 유닛 기준 정규식)
 final _presentationSequence = RegExp('[^\u{FE0F}\u{FE0E}][\u{FE0F}\u{FE0E}]');
 final _surrogatePair = RegExp('[\uD800-\uDBFF][\uDC00-\uDFFF]');
 
 /// 채팅 메시지 전송 요청
 class SendChatRequest {
-  const SendChatRequest({required this.question});
+  const SendChatRequest({this.question = '', this.images = const []});
 
   /// 서버가 받는 질문 최대 길이 ([lengthOf] 기준). 넘으면 400으로 거절된다.
   static const maxQuestionLength = 4000;
@@ -207,8 +354,22 @@ class SendChatRequest {
       _surrogatePair.allMatches(question).length;
 
   final String question;
+  final List<ChatImageAttachment> images;
+
+  bool get hasImages => images.isNotEmpty;
 
   Map<String, dynamic> toJson() => {'question': question};
+
+  /// 멀티파트 `payload` 필드 JSON. 이미지가 있을 때 question이 비어 있으면 생략한다.
+  Map<String, dynamic> toMultipartPayload() {
+    final trimmed = question.trim();
+    return {
+      if (trimmed.isNotEmpty) 'question': trimmed,
+      'images': [
+        for (final image in images) {'id': image.id},
+      ],
+    };
+  }
 }
 
 /// 출처 종류. URL 조립 규칙이 서로 다르므로 구분한다.
@@ -388,6 +549,7 @@ class SendChatResponse {
     required this.answer,
     this.sources = const [],
     this.steps = const [],
+    this.serverMessageId,
   });
 
   final String answer;
@@ -397,6 +559,9 @@ class SendChatResponse {
 
   /// 조사 단계의 최종 상태 (조사 없이 답한 경우 비어 있음)
   final List<ResearchStep> steps;
+
+  /// `message_metadata` SSE 이벤트가 전달한 서버 답변 메시지 ID (이미지 경로 등)
+  final String? serverMessageId;
 }
 
 /// SSE 스트림의 resources 이벤트 원본 항목

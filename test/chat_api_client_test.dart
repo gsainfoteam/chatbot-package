@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gist_chatbot_flutter/src/api/chat_api_client.dart';
@@ -627,6 +628,249 @@ void main() {
 
       expect(original.single.status, ResearchStepStatus.running);
       expect(next.single.status, ResearchStepStatus.done);
+    });
+  });
+
+  group('image attachments and multipart streaming', () {
+    final validPng = Uint8List.fromList(
+      base64Decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==',
+      ),
+    );
+    final validJpeg = Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10]);
+    final validWebp = Uint8List.fromList([
+      0x52, 0x49, 0x46, 0x46, // RIFF
+      0x14, 0x00, 0x00, 0x00, // file size
+      0x57, 0x45, 0x42, 0x50, // WEBP
+      0x56, 0x50, 0x38, 0x20, // VP8
+      0x04, 0x00, 0x00, 0x00, // chunk size
+      0x00, 0x00, 0x00, 0x00,
+    ]);
+
+    test('generateAttachmentId returns a valid UUID v4', () {
+      final id = generateAttachmentId();
+      expect(
+        id,
+        matches(
+          RegExp(
+            r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$',
+          ),
+        ),
+      );
+    });
+
+    test('validate accepts static JPEG, PNG, and WebP and rejects others', () {
+      expect(
+        ChatImageAttachment.validate(validJpeg).attachment?.mimeType,
+        'image/jpeg',
+      );
+      expect(
+        ChatImageAttachment.validate(validPng).attachment?.mimeType,
+        'image/png',
+      );
+      expect(
+        ChatImageAttachment.validate(validWebp).attachment?.mimeType,
+        'image/webp',
+      );
+
+      // 빈 파일
+      expect(
+        ChatImageAttachment.validate(Uint8List(0)).error,
+        ImageValidationError.empty,
+      );
+
+      // 10MiB 초과
+      final oversized = Uint8List(kMaxImageBytes + 1)
+        ..[0] = 0xFF
+        ..[1] = 0xD8
+        ..[2] = 0xFF;
+      expect(
+        ChatImageAttachment.validate(oversized).error,
+        ImageValidationError.tooLarge,
+      );
+
+      // GIF 거부
+      final gif = Uint8List.fromList(utf8.encode('GIF89a......'));
+      expect(
+        ChatImageAttachment.validate(gif).error,
+        ImageValidationError.unsupportedFormat,
+      );
+
+      // APNG (acTL 청크 포함) 거부
+      final apng = Uint8List.fromList([
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, // PNG sig
+        0x00, 0x00, 0x00, 0x00, // length 0
+        0x61, 0x63, 0x54, 0x4C, // acTL
+        0x00, 0x00, 0x00, 0x00, // CRC
+      ]);
+      expect(
+        ChatImageAttachment.validate(apng).error,
+        ImageValidationError.unsupportedFormat,
+      );
+
+      // 애니메이션 WebP (VP8X animation bit 0x02) 거부
+      final animWebp = Uint8List.fromList([
+        0x52, 0x49, 0x46, 0x46,
+        0x16, 0x00, 0x00, 0x00,
+        0x57, 0x45, 0x42, 0x50,
+        0x56, 0x50, 0x38, 0x58, // VP8X
+        0x0A, 0x00, 0x00, 0x00,
+        0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+      ]);
+      expect(
+        ChatImageAttachment.validate(animWebp).error,
+        ImageValidationError.unsupportedFormat,
+      );
+    });
+
+    test(
+      'sendChatMessage sends multipart payload and image_<UUID> with MediaType',
+      () async {
+        http.BaseRequest? captured;
+        final image = ChatImageAttachment(
+          id: '550e8400-e29b-41d4-a716-446655440000',
+          bytes: validPng,
+          mimeType: 'image/png',
+          name: 'notice.png',
+        );
+        final client = ChatApiClient(
+          baseUrl: 'https://api.example.com',
+          sessionToken: 'tok',
+          client: _MockClient((request) async {
+            captured = request;
+            return http.Response.bytes(
+              utf8.encode(
+                'data: {"content":"공지 설명입니다."}\n\n'
+                'data: {"type":"message_metadata","answerMessageId":"ans-uuid-1","outcome":"image-answer"}\n\n'
+                'data: [DONE]\n\n',
+              ),
+              200,
+              headers: _sse,
+            );
+          }),
+        );
+
+        final response = await client.sendChatMessage(
+          SendChatRequest(question: '이 공지 설명해줘', images: [image]),
+        );
+
+        expect(captured, isA<http.AbortableMultipartRequest>());
+        final multipart = captured as http.AbortableMultipartRequest;
+        expect(multipart.headers['Authorization'], 'Bearer tok');
+        expect(multipart.headers['Accept'], 'text/event-stream');
+        expect(multipart.headers.containsKey('Content-Type'), isFalse);
+
+        final payload =
+            jsonDecode(multipart.fields['payload']!) as Map<String, dynamic>;
+        expect(payload['question'], '이 공지 설명해줘');
+        expect(payload['images'], [
+          {'id': '550e8400-e29b-41d4-a716-446655440000'},
+        ]);
+
+        expect(multipart.files, hasLength(1));
+        final part = multipart.files.single;
+        expect(part.field, 'image_550e8400-e29b-41d4-a716-446655440000');
+        expect(part.filename, 'notice.png');
+        expect(part.contentType.mimeType, 'image/png');
+
+        expect(response.answer, '공지 설명입니다.');
+        expect(response.serverMessageId, 'ans-uuid-1');
+      },
+    );
+
+    test('image-only request omits question from multipart payload', () async {
+      http.AbortableMultipartRequest? captured;
+      final image = ChatImageAttachment(
+        id: '550e8400-e29b-41d4-a716-446655440001',
+        bytes: validJpeg,
+        mimeType: 'image/jpeg',
+      );
+      final client = ChatApiClient(
+        baseUrl: 'https://api.example.com',
+        client: _MockClient((request) async {
+          captured = request as http.AbortableMultipartRequest;
+          return http.Response.bytes(
+            utf8.encode('data: {"content":"이미지 답변"}\n\ndata: [DONE]\n\n'),
+            200,
+            headers: _sse,
+          );
+        }),
+      );
+
+      await client.sendChatMessage(SendChatRequest(images: [image]));
+
+      final payload =
+          jsonDecode(captured!.fields['payload']!) as Map<String, dynamic>;
+      expect(payload.containsKey('question'), isFalse);
+      expect(payload['images'], [
+        {'id': '550e8400-e29b-41d4-a716-446655440001'},
+      ]);
+      expect(captured!.files.single.contentType.mimeType, 'image/jpeg');
+    });
+
+    test('regenerateAnswer reattaches images without question field', () async {
+      http.AbortableMultipartRequest? captured;
+      final image = ChatImageAttachment(
+        id: '550e8400-e29b-41d4-a716-446655440002',
+        bytes: validWebp,
+        mimeType: 'image/webp',
+      );
+      final client = ChatApiClient(
+        baseUrl: 'https://api.example.com',
+        client: _MockClient((request) async {
+          captured = request as http.AbortableMultipartRequest;
+          return http.Response.bytes(
+            utf8.encode('data: {"content":"재생성 답변"}\n\ndata: [DONE]\n\n'),
+            200,
+            headers: _sse,
+          );
+        }),
+      );
+
+      final res = await client.regenerateAnswer('msg-1', images: [image]);
+
+      expect(res.answer, '재생성 답변');
+      expect(captured!.url.path, '/v1/widget/messages/msg-1/regenerate/stream');
+      final payload =
+          jsonDecode(captured!.fields['payload']!) as Map<String, dynamic>;
+      expect(payload, {
+        'images': [
+          {'id': '550e8400-e29b-41d4-a716-446655440002'},
+        ],
+      });
+      expect(
+        captured!.files.single.field,
+        'image_550e8400-e29b-41d4-a716-446655440002',
+      );
+      expect(captured!.files.single.contentType.mimeType, 'image/webp');
+    });
+
+    test('HTTP 413 surfaces statusCode 413', () async {
+      final image = ChatImageAttachment(
+        id: '550e8400-e29b-41d4-a716-446655440003',
+        bytes: validJpeg,
+        mimeType: 'image/jpeg',
+      );
+      final client = ChatApiClient(
+        baseUrl: 'https://api.example.com',
+        client: _MockClient(
+          (_) async => http.Response(
+            '{"statusCode":413,"message":"File too large"}',
+            413,
+          ),
+        ),
+      );
+
+      await expectLater(
+        client.sendChatMessage(SendChatRequest(images: [image])),
+        throwsA(
+          isA<ChatApiException>().having(
+            (e) => e.statusCode,
+            'statusCode',
+            413,
+          ),
+        ),
+      );
     });
   });
 }

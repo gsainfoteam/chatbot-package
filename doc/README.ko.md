@@ -10,6 +10,7 @@ GIST 챗봇 Flutter 패키지 - 웹 위젯과 동일한 채팅 경험을 앱에�
 
 - 웹 위젯과 동일한 채팅 UI (헤더, 자주 묻는 질문, 말풍선, 출처 배지/이미지)
 - 마크다운 답변 렌더링 + SSE 스트리밍
+- 이미지 첨부 (카메라 촬영 · 갤러리 선택, 정적 JPEG·PNG·WebP 최대 3장, 장당 10MiB 이하)
 - 스트리밍 중지 (중지 버튼)
 - 로딩 단계 문구 (자료를 찾아보는 중 → 파일을 읽어보는 중 → 조금 더 생각 중)
 - 답변 피드백 (도움이 됐어요/안 됐어요) + BAD 시 1회 재생성
@@ -80,8 +81,22 @@ class _MyHomePageState extends State<MyHomePage> {
 | `resourceCenterUrl` | X    | 출처 리소스 베이스 URL. 기본값은 운영 리소스 센터                |
 | `appId`             | X    | 앱 식별자. null이면 package_info_plus로 자동 획득                |
 | `accessToken`       | X    | OAuth 등 인증 토큰 (선택)                                        |
-| `reportUrl`         | X    | 헤더 신고 버튼 URL (기본: cs.gistory.me)                         |
-| `colors`            | X    | 색상 커스터마이징 (웹 위젯 CSS 변수와 동일한 팔레트)             |
+| `reportUrl`             | X    | 헤더 신고 버튼 URL (기본: cs.gistory.me)                         |
+| `enableImageAttachment` | X    | 이미지 첨부(카메라·갤러리) 활성화 여부 (기본: `true`)            |
+| `colors`                | X    | 색상 커스터마이징 (웹 위젯 CSS 변수와 동일한 팔레트)             |
+
+### iOS 이미지 첨부 권한 설정
+
+이미지 첨부는 `image_picker`를 통해 기본 활성화됩니다. iOS 앱의 `ios/Runner/Info.plist`에
+아래 권한 설명을 추가하세요. 이미지 첨부를 쓰지 않는 앱은 `GistChatbotConfig`에서
+`enableImageAttachment: false`로 끌 수 있습니다.
+
+```xml
+<key>NSCameraUsageDescription</key>
+<string>질문에 첨부할 사진을 촬영하기 위해 카메라 권한이 필요합니다.</string>
+<key>NSPhotoLibraryUsageDescription</key>
+<string>질문에 첨부할 이미지를 선택하기 위해 사진 보관함 권한이 필요합니다.</string>
+```
 
 위젯 키만 넣으면 됩니다. 앱의 번들 ID(iOS) / applicationId(Android)가 챗봇 대시보드에
 등록되어 있어야 하며, 미등록 시 채팅 화면에 안내 문구가 표시됩니다.

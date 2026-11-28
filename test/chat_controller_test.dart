@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gist_chatbot_flutter/src/api/chat_api_client.dart';
@@ -15,6 +16,8 @@ class _FakeApiClient extends Fake implements ChatApiClient {
   Completer<SendChatResponse>? _response;
   List<ResearchStep> _steps = const [];
   String? regeneratedServerId;
+  List<ChatImageAttachment> lastSentImages = const [];
+  List<ChatImageAttachment> lastRegeneratedImages = const [];
 
   /// 보낸 질문 (재생성은 포함하지 않는다)
   final questions = <String>[];
@@ -51,17 +54,20 @@ class _FakeApiClient extends Fake implements ChatApiClient {
     StreamCancelToken? cancelToken,
   }) {
     questions.add(request.question);
+    lastSentImages = request.images;
     return _start(onChunk, onSteps, cancelToken);
   }
 
   @override
   Future<SendChatResponse> regenerateAnswer(
     String messageId, {
+    List<ChatImageAttachment> images = const [],
     void Function(String text)? onChunk,
     void Function(List<ResearchStep> steps)? onSteps,
     StreamCancelToken? cancelToken,
   }) {
     regeneratedServerId = messageId;
+    lastRegeneratedImages = images;
     return _start(onChunk, onSteps, cancelToken);
   }
 
@@ -96,10 +102,18 @@ class _FakeApiClient extends Fake implements ChatApiClient {
     _onSteps!(_steps);
   }
 
-  void finish(String answer, {List<ChatSource> sources = const []}) =>
-      _response!.complete(
-        SendChatResponse(answer: answer, sources: sources, steps: _steps),
-      );
+  void finish(
+    String answer, {
+    List<ChatSource> sources = const [],
+    String? serverMessageId,
+  }) => _response!.complete(
+    SendChatResponse(
+      answer: answer,
+      sources: sources,
+      steps: _steps,
+      serverMessageId: serverMessageId,
+    ),
+  );
 
   void fail(Object error) => _response!.completeError(error);
 
@@ -684,5 +698,99 @@ void main() {
       expect(answer().regeneratedAnswer, isTrue);
       expect(controller.messages.where((m) => m.text == '처음 답변'), isEmpty);
     });
+  });
+
+  group('ChatController image attachments', () {
+    final sampleImage = ChatImageAttachment(
+      id: '550e8400-e29b-41d4-a716-446655440099',
+      bytes: Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE0]),
+      mimeType: 'image/jpeg',
+      name: 'photo.jpg',
+    );
+
+    test(
+      'sends image-only message and attaches serverMessageId from metadata',
+      () async {
+        api.history = const [];
+        sent = controller.sendMessage('', images: [sampleImage]);
+        await pumpEventQueue();
+
+        expect(api.lastSentImages, [sampleImage]);
+        final userMessage = controller.messages[controller.messages.length - 2];
+        expect(userMessage.role, MessageRole.user);
+        expect(userMessage.text, '');
+        expect(userMessage.images, [sampleImage]);
+
+        api.finish('사진을 설명드릴게요.', serverMessageId: 'img-ans-1');
+        await sent;
+
+        expect(answer().text, '사진을 설명드릴게요.');
+        expect(answer().serverId, 'img-ans-1');
+      },
+    );
+
+    test(
+      'BAD regeneration reattaches the original user images with same UUIDs',
+      () async {
+        sent = controller.sendMessage('이 표 요약해줘', images: [sampleImage]);
+        await pumpEventQueue();
+        api.finish('처음 설명', serverMessageId: 'img-ans-1');
+        await sent;
+
+        final regen = controller.submitFeedback(answer(), FeedbackRating.bad);
+        await pumpEventQueue();
+
+        expect(api.regeneratedServerId, 'img-ans-1');
+        expect(api.lastRegeneratedImages, [sampleImage]);
+        expect(api.lastRegeneratedImages.single.id, sampleImage.id);
+
+        api.finish('다시 만든 설명', serverMessageId: 'img-ans-2');
+        await regen;
+        expect(answer().text, '다시 만든 설명');
+        expect(answer().serverId, 'img-ans-2');
+      },
+    );
+
+    test('HTTP 413 shows image size and count limit guidance', () async {
+      sent = controller.sendMessage('', images: [sampleImage]);
+      await pumpEventQueue();
+      api.fail(ChatApiException('Payload Too Large', statusCode: 413));
+      await sent;
+
+      expect(answer().text, contains('10MB'));
+      expect(answer().text, contains('3장'));
+    });
+
+    test('HTTP 400 on an image question explains image format check', () async {
+      sent = controller.sendMessage('', images: [sampleImage]);
+      await pumpEventQueue();
+      api.fail(ChatApiException('Invalid image', statusCode: 400));
+      await sent;
+
+      expect(answer().text, contains('JPEG·PNG·WebP'));
+    });
+
+    test(
+      'does not recover an image question from history by matching text alone',
+      () async {
+        // 같은 텍스트의 이전 답변이 히스토리에 있더라도 이미지 첨부 요청은 텍스트만으로 복구하지 않는다
+        api.history = const [
+          ChatMessageDto(
+            id: 'a-prev',
+            role: 'assistant',
+            content: '이전 이미지에 대한 답변',
+          ),
+          ChatMessageDto(id: 'u-prev', role: 'user', content: '이 사진 설명해줘'),
+        ];
+
+        sent = controller.sendMessage('이 사진 설명해줘', images: [sampleImage]);
+        await pumpEventQueue();
+        api.fail(ChatStreamIncompleteException());
+        await sent;
+
+        expect(answer().serverId, isNull);
+        expect(answer().text, isNot(contains('이전 이미지에 대한 답변')));
+      },
+    );
   });
 }

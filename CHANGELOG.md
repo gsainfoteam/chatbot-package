@@ -1,3 +1,25 @@
+## 1.0.0
+
+- Image question attachments: attach up to 3 static JPEG, PNG, or WebP images
+  (up to 10 MiB each) from the camera or gallery through a custom popover with
+  keyboard navigation, preview thumbnails with a fullscreen zoom overlay, and
+  send image-only questions. Controlled by
+  `GistChatbotConfig.enableImageAttachment` (enabled by default)
+- Multipart chat and regeneration support: streams image questions via
+  multipart upload, parses `message_metadata.answerMessageId`, reattaches the
+  original image UUIDs when regenerating after BAD feedback, and reports HTTP
+  413/400 image errors clearly
+- Inline citation badges and duplicate compaction: Ziggle notice and registered
+  web citations render inline as compact pill badges (once per source, up to 3
+  per answer) with the Ziggle symbol or site favicon; repeated trailing
+  citations are hidden while mid-sentence or custom-text links stay as quiet
+  links. Ziggle notices in the bottom sources section also use the Ziggle symbol
+- Safer markdown rendering: `[3]`/`[cite:N]` markers and raw HTML (`<u>`) stay
+  as plain text, links preserve balanced or escaped parentheses in URLs, and
+  only `http(s)`/`mailto` links and `http(s)` images are rendered
+- Requires `image_picker` ^1.1.2 and `http_parser` ^4.1.0; adds iOS camera and
+  photo library usage description guidance
+
 ## 0.1.3
 
 - `GistChatbotConfig.clientId`: an optional user ID sent when a session is

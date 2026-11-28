@@ -66,6 +66,7 @@ class GistChatbotConfig {
     this.accessToken,
     this.clientId,
     this.reportUrl = 'https://cs.gistory.me?service=chatbot',
+    this.enableImageAttachment = true,
     this.colors = const GistChatbotColors(),
   });
 
@@ -93,5 +94,12 @@ class GistChatbotConfig {
 
   /// 헤더 신고 버튼이 여는 URL.
   final String reportUrl;
+
+  /// 이미지 첨부(사진 촬영 · 갤러리 선택) 사용 여부.
+  ///
+  /// 기본값은 true다. iOS 앱에서는 Info.plist에 `NSCameraUsageDescription`과
+  /// `NSPhotoLibraryUsageDescription`을 추가해야 한다.
+  final bool enableImageAttachment;
+
   final GistChatbotColors colors;
 }

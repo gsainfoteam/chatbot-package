@@ -2,11 +2,15 @@ import '../api/chat_api_types.dart';
 
 export '../api/chat_api_types.dart'
     show
+        ChatImageAttachment,
         ChatSource,
         ChatSourceKind,
         FeedbackRating,
+        ImageValidationError,
         ResearchStep,
-        ResearchStepStatus;
+        ResearchStepStatus,
+        kMaxImageAttachments,
+        kMaxImageBytes;
 
 enum MessageRole { user, assistant }
 
@@ -16,6 +20,7 @@ class ChatMessage {
     required this.id,
     required this.role,
     required this.text,
+    this.images = const [],
     this.sources = const [],
     this.steps = const [],
     this.serverId,
@@ -27,6 +32,9 @@ class ChatMessage {
   final String id;
   final MessageRole role;
   final String text;
+
+  /// 사용자가 질문에 첨부한 이미지 목록 (원본 UUID 포함, BAD 재생성 시 재첨부에 사용)
+  final List<ChatImageAttachment> images;
   final List<ChatSource> sources;
 
   /// 이 답변을 만들며 거친 조사 단계. 단계 id는 질문마다 재사용되므로 메시지별로 둔다.
@@ -48,6 +56,7 @@ class ChatMessage {
     String? id,
     MessageRole? role,
     String? text,
+    List<ChatImageAttachment>? images,
     List<ChatSource>? sources,
     List<ResearchStep>? steps,
     String? serverId,
@@ -59,6 +68,7 @@ class ChatMessage {
       id: id ?? this.id,
       role: role ?? this.role,
       text: text ?? this.text,
+      images: images ?? this.images,
       sources: sources ?? this.sources,
       steps: steps ?? this.steps,
       serverId: serverId ?? this.serverId,

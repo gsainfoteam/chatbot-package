@@ -84,6 +84,7 @@ class _MessageListState extends State<MessageList> {
     if (identical(a, b)) return true;
     if (a.id != b.id ||
         a.text.length != b.text.length ||
+        a.images.length != b.images.length ||
         a.sources.length != b.sources.length ||
         a.steps.length != b.steps.length) {
       return false;

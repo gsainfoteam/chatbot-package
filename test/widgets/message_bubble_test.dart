@@ -1,4 +1,8 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gist_chatbot_flutter/src/config/gist_chatbot_config.dart';
 import 'package:gist_chatbot_flutter/src/state/chat_message.dart';
@@ -47,6 +51,287 @@ void main() {
 
       expect(find.byType(GptMarkdown), findsOneWidget);
     });
+
+    testWidgets(
+      'keeps citation markers and raw HTML as text, and drops unsafe images',
+      (tester) async {
+        await tester.pumpWidget(
+          const MaterialApp(
+            home: Scaffold(
+              body: MessageBubble(
+                message: ChatMessage(
+                  id: 'md',
+                  role: MessageRole.assistant,
+                  text: '조항 [3]과 [cite:1]은 그대로입니다. <u>밑줄</u>',
+                ),
+                colors: colors,
+              ),
+            ),
+          ),
+        );
+
+        final plain = tester
+            .widgetList<RichText>(find.byType(RichText))
+            .map((richText) => richText.text.toPlainText())
+            .join('\n');
+        expect(plain, contains('[3]'));
+        expect(plain, contains('[cite:1]'));
+        expect(plain, contains('<u>밑줄</u>'));
+
+        await tester.pumpWidget(
+          const MaterialApp(
+            home: Scaffold(
+              body: MessageBubble(
+                message: ChatMessage(
+                  id: 'img',
+                  role: MessageRole.assistant,
+                  text: '그림 ![x](javascript:alert(1)) 끝',
+                ),
+                colors: colors,
+              ),
+            ),
+          ),
+        );
+        expect(find.byType(Image), findsNothing);
+        expect(find.textContaining('그림'), findsWidgets);
+        expect(find.textContaining('끝'), findsWidgets);
+      },
+    );
+
+    testWidgets('underlines http(s) links and leaves other schemes as text', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: MessageBubble(
+              message: ChatMessage(
+                id: 'link',
+                role: MessageRole.assistant,
+                text:
+                    '규정 [3]은 [안내](https://example.com/guide)와 '
+                    '[스크립트](javascript:alert(1))',
+              ),
+              colors: colors,
+            ),
+          ),
+        ),
+      );
+
+      bool hasUnderline(InlineSpan span, String text, [TextStyle? inherited]) {
+        if (span is! TextSpan) return false;
+        final style = inherited?.merge(span.style) ?? span.style;
+        if ((span.text ?? '').contains(text) &&
+            style?.decoration == TextDecoration.underline) {
+          return true;
+        }
+        return (span.children ?? const <InlineSpan>[]).any(
+          (child) => hasUnderline(child, text, style),
+        );
+      }
+
+      final rendered = tester
+          .widgetList<RichText>(find.byType(RichText))
+          .map((richText) => richText.text)
+          .toList();
+      final plain = rendered.map((span) => span.toPlainText()).join('\n');
+      // 앞에 번호 표지가 있어도 뒤의 실제 링크는 남는다
+      expect(plain, contains('[3]'));
+      expect(rendered.any((span) => hasUnderline(span, '안내')), isTrue);
+      expect(rendered.any((span) => hasUnderline(span, '스크립트')), isFalse);
+      expect(plain, contains('스크립트'));
+    });
+
+    testWidgets(
+      'renders Ziggle citations once as a compact pill badge and hides repeats',
+      (tester) async {
+        const noticeUrl = 'https://ziggle.gistory.me/notice/42';
+        const noticeTitle = '인문사회과학부 런치톡 안내';
+        await tester.pumpWidget(
+          const MaterialApp(
+            home: Scaffold(
+              body: MessageBubble(
+                message: ChatMessage(
+                  id: 'cite',
+                  role: MessageRole.assistant,
+                  text:
+                      '행사 공지입니다 [$noticeTitle]($noticeUrl)\n'
+                      '- 행사명: 런치 톡 [$noticeTitle]($noticeUrl)\n'
+                      '- 대상: 학생 누구나 [$noticeTitle]($noticeUrl)',
+                  sources: [
+                    ChatSource(
+                      type: 'url',
+                      url: noticeUrl,
+                      title: noticeTitle,
+                      kind: ChatSourceKind.notice,
+                    ),
+                  ],
+                ),
+                colors: colors,
+              ),
+            ),
+          ),
+        );
+
+        // 본문 인라인 배지는 1개만 표시된다
+        expect(find.text('Ziggle'), findsOneWidget);
+        expect(
+          find.bySemanticsLabel('$noticeTitle — Ziggle 출처'),
+          findsOneWidget,
+        );
+        // 본문에서 반복된 긴 공지 제목 링크는 제거되고 하단 출처 목록에만 1회 남는다
+        expect(find.textContaining(noticeTitle), findsOneWidget);
+      },
+    );
+
+    testWidgets('reclassifies inline web citation when sources arrive late', (
+      tester,
+    ) async {
+      const webUrl = 'https://www.gist.ac.kr/kr/notice';
+      const answer = '학사 안내를 확인하세요 [학사 안내]($webUrl)';
+
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: MessageBubble(
+              message: ChatMessage(
+                id: 'late',
+                role: MessageRole.assistant,
+                text: answer,
+              ),
+              colors: colors,
+            ),
+          ),
+        ),
+      );
+
+      expect(find.bySemanticsLabel('학사 안내 — gist.ac.kr 출처'), findsNothing);
+
+      // 스트림 종료 후 sources 메타데이터가 뒤늦게 채워지면 배지로 갱신된다
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: MessageBubble(
+              message: ChatMessage(
+                id: 'late',
+                role: MessageRole.assistant,
+                text: answer,
+                sources: [
+                  ChatSource(
+                    type: 'url',
+                    url: webUrl,
+                    title: '학사 안내',
+                    kind: ChatSourceKind.web,
+                  ),
+                ],
+              ),
+              colors: colors,
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      expect(find.bySemanticsLabel('학사 안내 — gist.ac.kr 출처'), findsOneWidget);
+    });
+
+    testWidgets(
+      'preserves balanced-paren URLs and applies quiet citation color to inner spans',
+      (tester) async {
+        const noticeUrl = 'https://ziggle.gistory.me/notice/42';
+        await tester.pumpWidget(
+          const MaterialApp(
+            home: Scaffold(
+              body: MessageBubble(
+                message: ChatMessage(
+                  id: 'quiet-and-paren',
+                  role: MessageRole.assistant,
+                  text:
+                      '참고 [문서](https://example.com/Function_(mathematics)) 및 '
+                      '[첫 공지]($noticeUrl)와 [공지 원문]($noticeUrl)',
+                ),
+                colors: colors,
+              ),
+            ),
+          ),
+        );
+
+        Color? colorFor(
+          InlineSpan span,
+          String target, [
+          TextStyle? inherited,
+        ]) {
+          if (span is! TextSpan) return null;
+          final style = inherited?.merge(span.style) ?? span.style;
+          if ((span.text ?? '').contains(target)) {
+            return style?.color;
+          }
+          for (final child in span.children ?? const <InlineSpan>[]) {
+            final found = colorFor(child, target, style);
+            if (found != null) return found;
+          }
+          return null;
+        }
+
+        final rendered = tester
+            .widgetList<RichText>(find.byType(RichText))
+            .map((r) => r.text)
+            .toList();
+        final plain = rendered.map((s) => s.toPlainText()).join('\n');
+
+        // URL 끝 괄호가 본문에 남지 않는다
+        expect(plain, isNot(contains(')')));
+        // 일반 링크는 강조색(primary), 반복 출처 링크는 조용한 본문색(text)을 쓴다
+        expect(
+          rendered.map((s) => colorFor(s, '문서')).whereType<Color>().single,
+          colors.primary,
+        );
+        expect(
+          rendered.map((s) => colorFor(s, '공지 원문')).whereType<Color>().single,
+          colors.text,
+        );
+      },
+    );
+
+    testWidgets(
+      'updates inline badge when Ziggle target URL changes with empty sources',
+      (tester) async {
+        await tester.pumpWidget(
+          const MaterialApp(
+            home: Scaffold(
+              body: MessageBubble(
+                message: ChatMessage(
+                  id: 'swap',
+                  role: MessageRole.assistant,
+                  text: '안내 [첫 공지](https://ziggle.gistory.me/notice/1)',
+                ),
+                colors: colors,
+              ),
+            ),
+          ),
+        );
+        expect(find.bySemanticsLabel('첫 공지 — Ziggle 출처'), findsOneWidget);
+
+        await tester.pumpWidget(
+          const MaterialApp(
+            home: Scaffold(
+              body: MessageBubble(
+                message: ChatMessage(
+                  id: 'swap',
+                  role: MessageRole.assistant,
+                  text: '안내 [둘째 공지](https://ziggle.gistory.me/notice/2)',
+                ),
+                colors: colors,
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+
+        expect(find.bySemanticsLabel('둘째 공지 — Ziggle 출처'), findsOneWidget);
+        expect(find.bySemanticsLabel('첫 공지 — Ziggle 출처'), findsNothing);
+      },
+    );
 
     testWidgets('shows loading indicator while streaming placeholder', (
       tester,
@@ -321,7 +606,7 @@ void main() {
       );
 
       expect(find.byIcon(Icons.description_outlined), findsOneWidget);
-      expect(find.byIcon(Icons.campaign_outlined), findsOneWidget);
+      expect(find.byType(SvgPicture), findsOneWidget);
       expect(find.byIcon(Icons.public), findsNWidgets(2));
       expect(find.text('gist.ac.kr'), findsOneWidget);
       // 공식 도메인이 아닌 웹 출처에만 외부 표시
@@ -334,6 +619,83 @@ void main() {
         find.bySemanticsLabel('외부 웹 출처: blog.example.com'),
         findsOneWidget,
       );
+    });
+  });
+
+  group('MessageBubble user images', () {
+    const colors = GistChatbotColors();
+    final validPng = Uint8List.fromList(
+      base64Decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==',
+      ),
+    );
+    final attachment = ChatImageAttachment(
+      id: '550e8400-e29b-41d4-a716-446655440010',
+      bytes: validPng,
+      mimeType: 'image/png',
+      name: 'sample.png',
+    );
+
+    testWidgets(
+      'renders image-only user bubble and opens fullscreen preview on tap',
+      (tester) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: MessageBubble(
+                message: ChatMessage(
+                  id: 'u-img',
+                  role: MessageRole.user,
+                  text: '',
+                  images: [attachment],
+                ),
+                colors: colors,
+              ),
+            ),
+          ),
+        );
+
+        expect(find.byType(Image), findsOneWidget);
+        expect(find.byType(Text), findsNothing);
+
+        await tester.tap(find.bySemanticsLabel('첨부 이미지 크게 보기'));
+        await tester.pumpAndSettle();
+
+        expect(find.byType(InteractiveViewer), findsOneWidget);
+        await tester.tap(find.byTooltip('닫기'));
+        await tester.pumpAndSettle();
+        expect(find.byType(InteractiveViewer), findsNothing);
+      },
+    );
+
+    testWidgets('renders multiple thumbnails alongside user text', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: MessageBubble(
+              message: ChatMessage(
+                id: 'u-multi',
+                role: MessageRole.user,
+                text: '두 장 비교해줘',
+                images: [
+                  attachment,
+                  ChatImageAttachment(
+                    id: '550e8400-e29b-41d4-a716-446655440011',
+                    bytes: validPng,
+                    mimeType: 'image/png',
+                  ),
+                ],
+              ),
+              colors: colors,
+            ),
+          ),
+        ),
+      );
+
+      expect(find.byType(Image), findsNWidgets(2));
+      expect(find.text('두 장 비교해줘'), findsOneWidget);
     });
   });
 }
