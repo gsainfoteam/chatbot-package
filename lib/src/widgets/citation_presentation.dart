@@ -8,10 +8,10 @@ const int kMaxInlineCitationBadges = 3;
 final RegExp citationBadgeTokenPattern = RegExp('\uE000CITE:(\\d+)\uE001');
 
 final _ziggleNoticePathPattern = RegExp(r'^/notice/[^/]+/?$');
-final _markdownLinkPattern = RegExp(r'(?<!\!)\[([^\]\n]+)\]\(([^)\s]+)\)');
-final _inlineCodePattern = RegExp(r'`+[^`\n]*`+');
 final _trailingPunctuationPattern = RegExp(r'^[\s.,;:!?。]*$');
-final _fencePattern = RegExp(r'^\s*(```|~~~)');
+final _openFencePattern = RegExp(r'^\s*(`{3,}|~{3,})(.*)$');
+final _closeFencePattern = RegExp(r'^\s*(`{3,}|~{3,})\s*$');
+final _escapedParenPattern = RegExp(r'\\([()])');
 
 /// 외부 링크의 표시·매칭 메타데이터 (웹 위젯 sourcePresentation.ts와 동일 규칙)
 class ExternalLinkInfo {
@@ -139,7 +139,7 @@ PreparedAnswerCitations prepareAnswerCitations(
     return PreparedAnswerCitations(
       markdown: sanitized,
       badges: const [],
-      citationKey: citationKey,
+      citationKey: '$citationKey\x1D',
     );
   }
 
@@ -148,7 +148,8 @@ PreparedAnswerCitations prepareAnswerCitations(
   final badges = <CitationBadgeData>[];
   final lines = sanitized.split('\n');
   final outputLines = <String>[];
-  String? activeFence;
+  String? activeFenceChar;
+  var activeFenceLength = 0;
 
   bool isSourceLabel(String label, String url) {
     final source = citationSourceFor(url, externalSources);
@@ -164,33 +165,41 @@ PreparedAnswerCitations prepareAnswerCitations(
   }
 
   for (final line in lines) {
-    final fenceMatch = _fencePattern.firstMatch(line);
-    if (fenceMatch != null) {
-      final marker = fenceMatch.group(1)!;
-      if (activeFence == null) {
-        activeFence = marker;
-      } else if (activeFence == marker) {
-        activeFence = null;
+    if (activeFenceChar == null) {
+      final openFence = _openFencePattern.firstMatch(line);
+      if (openFence != null) {
+        final marker = openFence.group(1)!;
+        final info = openFence.group(2)!;
+        // CommonMark: 백틱 여는 펜스의 정보 문자열에는 백틱이 올 수 없다
+        if (marker[0] != '`' || !info.contains('`')) {
+          activeFenceChar = marker[0];
+          activeFenceLength = marker.length;
+          outputLines.add(line);
+          continue;
+        }
+      }
+    } else {
+      final closeFence = _closeFencePattern.firstMatch(line);
+      if (closeFence != null) {
+        final marker = closeFence.group(1)!;
+        if (marker[0] == activeFenceChar &&
+            marker.length >= activeFenceLength) {
+          activeFenceChar = null;
+          activeFenceLength = 0;
+        }
       }
       outputLines.add(line);
       continue;
     }
-    if (activeFence != null || !line.contains('](')) {
+
+    if (!line.contains('](')) {
       outputLines.add(line);
       continue;
     }
 
-    // 인라인 코드 범위(`...`)는 건드리지 않는다
-    final codeRanges = [
-      for (final m in _inlineCodePattern.allMatches(line)) (m.start, m.end),
-    ];
-    bool inInlineCode(int start, int end) =>
-        codeRanges.any((r) => start >= r.$1 && end <= r.$2);
-
-    final matches = [
-      for (final m in _markdownLinkPattern.allMatches(line))
-        if (!inInlineCode(m.start, m.end)) m,
-    ];
+    // 인라인 코드 스팬(같은 길이의 여는/닫는 백틱 구간) 안의 링크는 건드리지 않는다
+    final codeRanges = _findInlineCodeRanges(line);
+    final matches = _findMarkdownLinks(line, codeRanges);
     if (matches.isEmpty) {
       outputLines.add(line);
       continue;
@@ -199,8 +208,8 @@ PreparedAnswerCitations prepareAnswerCitations(
     final actions = <_LinkAction>[];
     for (var i = 0; i < matches.length; i++) {
       final match = matches[i];
-      final label = match.group(1)!;
-      final url = match.group(2)!;
+      final label = match.label;
+      final url = match.url;
       final link = parseExternalLinkInfo(url);
       final source = link != null
           ? citationSourceFor(url, externalSources)
@@ -265,7 +274,7 @@ PreparedAnswerCitations prepareAnswerCitations(
       switch (action.kind) {
         case _LinkActionKind.keep:
           buffer.write(before);
-          buffer.write(match.group(0));
+          buffer.write(line.substring(match.start, match.end));
         case _LinkActionKind.badge:
           buffer.write(before);
           buffer.write('\uE000CITE:${action.badgeIndex}\uE001');
@@ -286,17 +295,154 @@ PreparedAnswerCitations prepareAnswerCitations(
     outputLines.add(resultLine);
   }
 
+  // sources가 비어 있어도 배지 대상 URL·제목이 바뀌면 GptMarkdown 상태를 새로 만든다
+  final badgeKey = [
+    for (final b in badges) '${b.url}\x1F${b.label}\x1F${b.title}',
+  ].join('\x1E');
+
   return PreparedAnswerCitations(
     markdown: outputLines.join('\n'),
     badges: badges,
-    citationKey: citationKey,
+    citationKey: '$citationKey\x1D$badgeKey',
   );
+}
+
+/// CommonMark §6.1 규칙에 따라 시작 백틱 수와 정확히 같은 길이의 닫는 백틱까지를 보호 범위로 찾는다.
+List<(int, int)> _findInlineCodeRanges(String line) {
+  final ranges = <(int, int)>[];
+  var i = 0;
+  while (i < line.length) {
+    if (line.codeUnitAt(i) != 0x60) {
+      i++;
+      continue;
+    }
+    final start = i;
+    while (i < line.length && line.codeUnitAt(i) == 0x60) {
+      i++;
+    }
+    final runLen = i - start;
+
+    var j = i;
+    while (j < line.length) {
+      if (line.codeUnitAt(j) != 0x60) {
+        j++;
+        continue;
+      }
+      final closeStart = j;
+      while (j < line.length && line.codeUnitAt(j) == 0x60) {
+        j++;
+      }
+      if (j - closeStart == runLen) {
+        ranges.add((start, j));
+        i = j;
+        break;
+      }
+    }
+  }
+  return ranges;
+}
+
+/// 한 줄에서 코드 스팬 밖의 `[문구](URL)` 링크를 찾는다.
+/// URL 내부의 균형 잡힌 괄호(`(...)`)와 이스케이프된 괄호(`\(`·`\)`)를 보존한다.
+List<_MarkdownLinkMatch> _findMarkdownLinks(
+  String line,
+  List<(int, int)> codeRanges,
+) {
+  bool overlapsCode(int start, int end) =>
+      codeRanges.any((r) => start < r.$2 && end > r.$1);
+
+  final results = <_MarkdownLinkMatch>[];
+  var i = 0;
+  while (i < line.length) {
+    final openBracket = line.indexOf('[', i);
+    if (openBracket < 0) break;
+    // 이미지 문법 `![alt](url)`이나 코드 스팬 내부는 제외
+    if ((openBracket > 0 && line.codeUnitAt(openBracket - 1) == 0x21) ||
+        overlapsCode(openBracket, openBracket + 1)) {
+      i = openBracket + 1;
+      continue;
+    }
+
+    final closeBracket = line.indexOf(']', openBracket + 1);
+    if (closeBracket < 0) break;
+    // 앞선 `[3] ... [공지](url)`처럼 라벨 안에 `[`가 또 있으면 안쪽 `[`부터 다시 본다
+    final nestedOpen = line.indexOf('[', openBracket + 1);
+    if (nestedOpen >= 0 && nestedOpen < closeBracket) {
+      i = nestedOpen;
+      continue;
+    }
+    if (closeBracket == openBracket + 1 ||
+        closeBracket + 1 >= line.length ||
+        line.codeUnitAt(closeBracket + 1) != 0x28 /* ( */ ) {
+      i = closeBracket + 1;
+      continue;
+    }
+
+    final urlStart = closeBracket + 2;
+    var k = urlStart;
+    var parenDepth = 0;
+    var urlEnd = -1;
+    while (k < line.length) {
+      final ch = line.codeUnitAt(k);
+      if (ch == 0x5C /* \ */ && k + 1 < line.length) {
+        k += 2;
+        continue;
+      }
+      if (ch == 0x20 || ch == 0x09) {
+        break;
+      }
+      if (ch == 0x28 /* ( */ ) {
+        parenDepth++;
+      } else if (ch == 0x29 /* ) */ ) {
+        if (parenDepth == 0) {
+          urlEnd = k;
+          break;
+        }
+        parenDepth--;
+      }
+      k++;
+    }
+
+    if (urlEnd <= urlStart) {
+      i = closeBracket + 1;
+      continue;
+    }
+
+    final end = urlEnd + 1;
+    if (overlapsCode(openBracket, end)) {
+      i = end;
+      continue;
+    }
+
+    final label = line.substring(openBracket + 1, closeBracket);
+    final rawUrl = line.substring(urlStart, urlEnd);
+    final url = rawUrl.replaceAllMapped(_escapedParenPattern, (m) => m[1]!);
+    results.add(
+      _MarkdownLinkMatch(start: openBracket, end: end, label: label, url: url),
+    );
+    i = end;
+  }
+  return results;
+}
+
+class _MarkdownLinkMatch {
+  const _MarkdownLinkMatch({
+    required this.start,
+    required this.end,
+    required this.label,
+    required this.url,
+  });
+
+  final int start;
+  final int end;
+  final String label;
+  final String url;
 }
 
 /// 현재 링크 뒤에 같은 줄 끝까지 남은 요소가 모두 출처 제목 링크이거나 공백·문장부호뿐인지
 bool _isTrailingSourceOnly({
   required String line,
-  required List<RegExpMatch> matches,
+  required List<_MarkdownLinkMatch> matches,
   required int fromIndex,
   required bool Function(String label, String url) isSourceLabel,
 }) {
@@ -305,7 +451,7 @@ bool _isTrailingSourceOnly({
     final next = matches[j];
     final between = line.substring(cursor, next.start);
     if (!_trailingPunctuationPattern.hasMatch(between)) return false;
-    if (!isSourceLabel(next.group(1)!, next.group(2)!)) return false;
+    if (!isSourceLabel(next.label, next.url)) return false;
     cursor = next.end;
   }
   final tail = line.substring(cursor);

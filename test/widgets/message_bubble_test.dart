@@ -235,6 +235,104 @@ void main() {
       expect(find.bySemanticsLabel('학사 안내 — gist.ac.kr 출처'), findsOneWidget);
     });
 
+    testWidgets(
+      'preserves balanced-paren URLs and applies quiet citation color to inner spans',
+      (tester) async {
+        const noticeUrl = 'https://ziggle.gistory.me/notice/42';
+        await tester.pumpWidget(
+          const MaterialApp(
+            home: Scaffold(
+              body: MessageBubble(
+                message: ChatMessage(
+                  id: 'quiet-and-paren',
+                  role: MessageRole.assistant,
+                  text:
+                      '참고 [문서](https://example.com/Function_(mathematics)) 및 '
+                      '[첫 공지]($noticeUrl)와 [공지 원문]($noticeUrl)',
+                ),
+                colors: colors,
+              ),
+            ),
+          ),
+        );
+
+        Color? colorFor(
+          InlineSpan span,
+          String target, [
+          TextStyle? inherited,
+        ]) {
+          if (span is! TextSpan) return null;
+          final style = inherited?.merge(span.style) ?? span.style;
+          if ((span.text ?? '').contains(target)) {
+            return style?.color;
+          }
+          for (final child in span.children ?? const <InlineSpan>[]) {
+            final found = colorFor(child, target, style);
+            if (found != null) return found;
+          }
+          return null;
+        }
+
+        final rendered = tester
+            .widgetList<RichText>(find.byType(RichText))
+            .map((r) => r.text)
+            .toList();
+        final plain = rendered.map((s) => s.toPlainText()).join('\n');
+
+        // URL 끝 괄호가 본문에 남지 않는다
+        expect(plain, isNot(contains(')')));
+        // 일반 링크는 강조색(primary), 반복 출처 링크는 조용한 본문색(text)을 쓴다
+        expect(
+          rendered.map((s) => colorFor(s, '문서')).whereType<Color>().single,
+          colors.primary,
+        );
+        expect(
+          rendered.map((s) => colorFor(s, '공지 원문')).whereType<Color>().single,
+          colors.text,
+        );
+      },
+    );
+
+    testWidgets(
+      'updates inline badge when Ziggle target URL changes with empty sources',
+      (tester) async {
+        await tester.pumpWidget(
+          const MaterialApp(
+            home: Scaffold(
+              body: MessageBubble(
+                message: ChatMessage(
+                  id: 'swap',
+                  role: MessageRole.assistant,
+                  text: '안내 [첫 공지](https://ziggle.gistory.me/notice/1)',
+                ),
+                colors: colors,
+              ),
+            ),
+          ),
+        );
+        expect(find.bySemanticsLabel('첫 공지 — Ziggle 출처'), findsOneWidget);
+
+        await tester.pumpWidget(
+          const MaterialApp(
+            home: Scaffold(
+              body: MessageBubble(
+                message: ChatMessage(
+                  id: 'swap',
+                  role: MessageRole.assistant,
+                  text: '안내 [둘째 공지](https://ziggle.gistory.me/notice/2)',
+                ),
+                colors: colors,
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+
+        expect(find.bySemanticsLabel('둘째 공지 — Ziggle 출처'), findsOneWidget);
+        expect(find.bySemanticsLabel('첫 공지 — Ziggle 출처'), findsNothing);
+      },
+    );
+
     testWidgets('shows loading indicator while streaming placeholder', (
       tester,
     ) async {

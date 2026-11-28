@@ -29,10 +29,14 @@ final List<MarkdownComponent> _answerInlineComponents = [
       component,
 ];
 
-/// `[문구](url)`만 링크로 본다. 문구 안의 `]`나 주소 안의 공백은 링크가 아니다.
+/// `[문구](url)`만 링크로 본다. 문구 안의 `]`나 주소 안의 공백은 링크가 아니며,
+/// URL 내부의 균형 잡힌 괄호(`(...)`)와 이스케이프된 괄호(`\(`·`\)`)는 보존한다.
 class _SafeLinkMd extends InlineMd {
-  static final _pattern = RegExp(r'(?<!\!)\[[^\]\n]+\]\([^)\s]+\)');
-  static final _parts = RegExp(r'^\[([^\]\n]+)\]\(([^)\s]+)\)$');
+  static const _urlPart =
+      r'(?:\\[()]|[^\s()]|\((?:\\[()]|[^\s()]|\((?:\\[()]|[^\s()])*\))*\))+';
+  static final _pattern = RegExp('(?<!\\!)\\[[^\\]\\[\\n]+\\]\\($_urlPart\\)');
+  static final _parts = RegExp('^\\[([^\\]\\[\\n]+)\\]\\(($_urlPart)\\)\$');
+  static final _escapedParen = RegExp(r'\\([()])');
 
   @override
   RegExp get exp => _pattern;
@@ -43,7 +47,32 @@ class _SafeLinkMd extends InlineMd {
     if (match == null) return TextSpan(text: text, style: config.style);
 
     final linkText = match.group(1)!;
-    final url = match.group(2)!;
+    final url = match.group(2)!.replaceAllMapped(_escapedParen, (m) => m[1]!);
+
+    if (config.linkBuilder != null) {
+      // linkBuilder가 최종 색상·밑줄(일반 링크 vs 조용한 인용 링크)을 결정하므로
+      // 내부 TextSpan에는 색·밑줄을 고정하지 않고 바깥 Text.rich 스타일을 상속하게 둔다.
+      final span = TextSpan(
+        children: MarkdownComponent.generate(
+          context,
+          linkText,
+          config.copyWith(style: const TextStyle()),
+          false,
+        ),
+      );
+      final child = config.linkBuilder!(
+        context,
+        span,
+        url,
+        config.style ?? const TextStyle(),
+      );
+      return WidgetSpan(
+        alignment: PlaceholderAlignment.baseline,
+        baseline: TextBaseline.alphabetic,
+        child: child,
+      );
+    }
+
     final theme = GptMarkdownTheme.of(context);
     final linkStyle = (config.style ?? const TextStyle()).copyWith(
       color: theme.linkColor,
@@ -59,18 +88,10 @@ class _SafeLinkMd extends InlineMd {
       ),
       style: linkStyle,
     );
-    final child =
-        config.linkBuilder?.call(
-          context,
-          span,
-          url,
-          config.style ?? const TextStyle(),
-        ) ??
-        Text.rich(span);
     return WidgetSpan(
       alignment: PlaceholderAlignment.baseline,
       baseline: TextBaseline.alphabetic,
-      child: child,
+      child: Text.rich(span),
     );
   }
 }

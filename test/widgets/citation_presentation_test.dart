@@ -278,5 +278,68 @@ void main() {
         expect(afterSources.citationKey, isNot(beforeSources.citationKey));
       },
     );
+
+    test('preserves balanced and escaped parentheses inside link URLs', () {
+      const parenUrl = 'https://ziggle.gistory.me/notice/42?ref=(chat)';
+      const escapedAnswer =
+          r'안내 [공지](https://ziggle.gistory.me/notice/42?ref=\(chat\)) 끝';
+      const balancedAnswer = '안내 [공지]($parenUrl) 끝';
+
+      final balanced = prepareAnswerCitations(balancedAnswer, const []);
+      expect(balanced.badges, hasLength(1));
+      expect(balanced.badges.single.url, parenUrl);
+      expect(balanced.markdown, '안내 \uE000CITE:0\uE001 끝');
+
+      final escaped = prepareAnswerCitations(escapedAnswer, const []);
+      expect(escaped.badges, hasLength(1));
+      expect(escaped.badges.single.url, parenUrl);
+      expect(escaped.markdown, '안내 \uE000CITE:0\uE001 끝');
+    });
+
+    test('tracks multi-backtick inline code spans and full fence lengths', () {
+      // 2개 백틱 인라인 코드 안의 단일 백틱이 코드 보호를 끊지 않는다
+      const inlineCode =
+          '``x ` [공지](https://ziggle.gistory.me/notice/42)`` '
+          '실제 [공지](https://ziggle.gistory.me/notice/42)';
+      final inlinePrepared = prepareAnswerCitations(inlineCode, const []);
+      expect(inlinePrepared.badges, hasLength(1));
+      expect(
+        inlinePrepared.markdown,
+        startsWith('``x ` [공지](https://ziggle.gistory.me/notice/42)`` '),
+      );
+      expect(inlinePrepared.markdown, endsWith('실제 \uE000CITE:0\uE001'));
+
+      // 4개 백틱 펜스 안의 3개 백틱 줄이나 뒤에 글자가 붙은 줄은 펜스를 닫지 않는다
+      const nestedFence = '''````markdown
+```
+```` not-closing
+[공지](https://ziggle.gistory.me/notice/42)
+````
+밖 [공지](https://ziggle.gistory.me/notice/42)''';
+      final fencePrepared = prepareAnswerCitations(nestedFence, const []);
+      expect(fencePrepared.badges, hasLength(1));
+      expect(
+        fencePrepared.markdown,
+        contains('[공지](https://ziggle.gistory.me/notice/42)\n````'),
+      );
+      expect(fencePrepared.markdown, endsWith('밖 \uE000CITE:0\uE001'));
+    });
+
+    test(
+      'changes citationKey when badge target URL changes even without sources',
+      () {
+        final first = prepareAnswerCitations(
+          '안내 [공지](https://ziggle.gistory.me/notice/1)',
+          const [],
+        );
+        final second = prepareAnswerCitations(
+          '안내 [공지](https://ziggle.gistory.me/notice/2)',
+          const [],
+        );
+
+        expect(first.markdown, second.markdown);
+        expect(first.citationKey, isNot(second.citationKey));
+      },
+    );
   });
 }
