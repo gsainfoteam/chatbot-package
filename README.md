@@ -8,6 +8,7 @@ A Flutter package for the GIST chatbot - the same chat experience as the web wid
 
 - Chat UI mirroring the GIST chatbot web widget (header, frequent questions, bubbles, source badges/images)
 - Markdown answers with SSE streaming
+- Image attachment via camera or gallery (up to 3 static JPEG/PNG/WebP images, 10 MiB each)
 - Stop button while streaming (partial answers are kept)
 - Staged loading messages with a shimmer indicator
 - Answer feedback (helpful / not helpful) with a one-time regeneration on negative feedback
@@ -79,8 +80,22 @@ class _MyHomePageState extends State<MyHomePage> {
 | `resourceCenterUrl` | No       | Base URL for source resources. Defaults to the production resource center |
 | `appId`             | No       | App identifier. Resolved via package_info_plus when null                 |
 | `accessToken`       | No       | Optional auth token (e.g. OAuth)                                         |
-| `reportUrl`         | No       | URL opened by the report button in the header                            |
-| `colors`            | No       | Color customization (same palette as the web widget's CSS variables)     |
+| `reportUrl`             | No       | URL opened by the report button in the header                            |
+| `enableImageAttachment` | No       | Enable camera/gallery image attachment (defaults to `true`)              |
+| `colors`                | No       | Color customization (same palette as the web widget's CSS variables)     |
+
+### iOS permissions for image attachment
+
+Image attachment is enabled by default via `image_picker`. Add the following keys
+to your iOS host app's `ios/Runner/Info.plist`, or set `enableImageAttachment: false`
+in `GistChatbotConfig` if your app does not use image attachments:
+
+```xml
+<key>NSCameraUsageDescription</key>
+<string>Used to take photos to attach to chatbot questions.</string>
+<key>NSPhotoLibraryUsageDescription</key>
+<string>Used to select images from your library to attach to chatbot questions.</string>
+```
 
 Only the widget key is required. Your app's bundle id (iOS) / applicationId (Android)
 must be registered on the chatbot dashboard; unregistered apps get a guidance message
