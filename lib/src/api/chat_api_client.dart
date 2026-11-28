@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
+import 'package:http_parser/http_parser.dart';
 
 import 'chat_api_endpoints.dart';
 import 'chat_api_types.dart';
@@ -111,7 +112,13 @@ ChatApiException _errorFromResponse(String body, int statusCode) {
 }
 
 /// 처리하는 SSE 이벤트 type. 이 밖의 type은 무시한다.
-const _knownEventTypes = {'step', 'resources', 'sources', 'web_sources'};
+const _knownEventTypes = {
+  'step',
+  'resources',
+  'sources',
+  'web_sources',
+  'message_metadata',
+};
 
 /// 채팅 API 클라이언트
 class ChatApiClient {
@@ -217,13 +224,24 @@ class ChatApiClient {
     }
   }
 
-  /// 채팅 메시지 전송 (스트리밍)
+  /// 채팅 메시지 전송 (스트리밍).
+  /// 이미지가 없으면 JSON, 있으면 multipart/form-data(`payload` + `image_<UUID>`)로 보낸다.
   Future<SendChatResponse> sendChatMessage(
     SendChatRequest request, {
     void Function(String text)? onChunk,
     void Function(List<ResearchStep> steps)? onSteps,
     StreamCancelToken? cancelToken,
   }) {
+    if (request.hasImages) {
+      return _streamChatResponse(
+        ChatApiEndpoints.sendChatStream,
+        multipartPayload: request.toMultipartPayload(),
+        images: request.images,
+        onChunk: onChunk,
+        onSteps: onSteps,
+        cancelToken: cancelToken,
+      );
+    }
     return _streamChatResponse(
       ChatApiEndpoints.sendChatStream,
       body: jsonEncode(request.toJson()),
@@ -233,13 +251,29 @@ class ChatApiClient {
     );
   }
 
-  /// BAD 피드백 답변 1회 재생성 (스트리밍, 본문 없음)
+  /// BAD 피드백 답변 1회 재생성 (스트리밍).
+  /// 원본 질문에 이미지가 있었다면 같은 첨부 UUID로 multipart 전송한다(question 생략).
   Future<SendChatResponse> regenerateAnswer(
     String messageId, {
+    List<ChatImageAttachment> images = const [],
     void Function(String text)? onChunk,
     void Function(List<ResearchStep> steps)? onSteps,
     StreamCancelToken? cancelToken,
   }) {
+    if (images.isNotEmpty) {
+      return _streamChatResponse(
+        ChatApiEndpoints.regenerateStream(messageId),
+        multipartPayload: {
+          'images': [
+            for (final image in images) {'id': image.id},
+          ],
+        },
+        images: images,
+        onChunk: onChunk,
+        onSteps: onSteps,
+        cancelToken: cancelToken,
+      );
+    }
     return _streamChatResponse(
       ChatApiEndpoints.regenerateStream(messageId),
       body: null,
@@ -256,21 +290,49 @@ class ChatApiClient {
   Future<SendChatResponse> _streamChatResponse(
     String path, {
     String? body,
+    Map<String, dynamic>? multipartPayload,
+    List<ChatImageAttachment> images = const [],
     void Function(String text)? onChunk,
     void Function(List<ResearchStep> steps)? onSteps,
     StreamCancelToken? cancelToken,
   }) async {
     if (cancelToken?.isCancelled ?? false) throw StreamCancelledException();
 
-    final req =
-        http.AbortableRequest(
-            'POST',
-            _uri(path),
-            abortTrigger: cancelToken?.whenCancelled,
-          )
-          ..headers.addAll(_headers(json: body != null))
-          ..headers['Accept'] = 'text/event-stream';
-    if (body != null) req.body = body;
+    final http.BaseRequest req;
+    if (multipartPayload != null && images.isNotEmpty) {
+      // Content-Type은 직접 설정하지 않아야 http가 boundary를 자동으로 붙인다
+      final multipart =
+          http.AbortableMultipartRequest(
+              'POST',
+              _uri(path),
+              abortTrigger: cancelToken?.whenCancelled,
+            )
+            ..headers.addAll(_headers(json: false))
+            ..headers['Accept'] = 'text/event-stream'
+            ..fields['payload'] = jsonEncode(multipartPayload);
+      for (final image in images) {
+        multipart.files.add(
+          http.MultipartFile.fromBytes(
+            'image_${image.id}',
+            image.bytes,
+            filename: image.filename,
+            contentType: MediaType.parse(image.mimeType),
+          ),
+        );
+      }
+      req = multipart;
+    } else {
+      final jsonReq =
+          http.AbortableRequest(
+              'POST',
+              _uri(path),
+              abortTrigger: cancelToken?.whenCancelled,
+            )
+            ..headers.addAll(_headers(json: body != null))
+            ..headers['Accept'] = 'text/event-stream';
+      if (body != null) jsonReq.body = body;
+      req = jsonReq;
+    }
 
     final streamedResponse = await _sendCancellable(req, cancelToken);
 
@@ -296,6 +358,7 @@ class ChatApiClient {
     var notices = const <ChatSource>[];
     var webSources = const <ChatSource>[];
     var steps = const <ResearchStep>[];
+    String? serverMessageId;
 
     void failWith(Object error, [StackTrace? st]) {
       if (!completer.isCompleted) {
@@ -316,6 +379,7 @@ class ChatApiClient {
               resourceCenterUrl: _resourceCenterUrl,
             ),
             steps: steps,
+            serverMessageId: serverMessageId,
           ),
         );
       } catch (e, st) {
@@ -390,6 +454,11 @@ class ChatApiClient {
             parsed['sources'],
             ChatSourceKind.web,
           );
+        case 'message_metadata':
+          final answerId = parsed['answerMessageId'];
+          if (answerId is String && answerId.isNotEmpty) {
+            serverMessageId = answerId;
+          }
       }
     }
 
