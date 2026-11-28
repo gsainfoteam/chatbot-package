@@ -1,12 +1,14 @@
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:gpt_markdown/custom_widgets/markdown_config.dart';
 import 'package:gpt_markdown/gpt_markdown.dart';
 
 import '../config/gist_chatbot_config.dart';
 import '../state/chat_message.dart';
 import '../web_uri.dart';
+import 'citation_presentation.dart';
 import 'external_link.dart';
 import 'loading_shimmer.dart';
 import 'pressable.dart';
@@ -151,7 +153,11 @@ class MessageBubble extends StatelessWidget {
                 ),
               if (!waitingForText &&
                   (message.text.isNotEmpty || message.steps.isEmpty))
-                _AssistantMarkdown(text: message.text, colors: colors),
+                _AssistantMarkdown(
+                  text: message.text,
+                  sources: message.sources,
+                  colors: colors,
+                ),
             ],
             if (message.sources.isNotEmpty)
               _SourcesSection(sources: message.sources, colors: colors),
@@ -163,13 +169,25 @@ class MessageBubble extends StatelessWidget {
 }
 
 class _AssistantMarkdown extends StatelessWidget {
-  const _AssistantMarkdown({required this.text, required this.colors});
+  const _AssistantMarkdown({
+    required this.text,
+    required this.sources,
+    required this.colors,
+  });
 
   final String text;
+  final List<ChatSource> sources;
   final GistChatbotColors colors;
 
   @override
   Widget build(BuildContext context) {
+    final prepared = prepareAnswerCitations(text, sources);
+    final inlineComponents = <MarkdownComponent>[
+      if (prepared.badges.isNotEmpty)
+        _CitationChipMd(badges: prepared.badges, colors: colors),
+      ..._answerInlineComponents,
+    ];
+
     // 헤딩 위계: 웹 위젯(Streamdown)과 동일
     // h1 text-3xl ~ h6 text-sm, 모두 font-semibold
     TextStyle heading(double size) => TextStyle(
@@ -195,9 +213,11 @@ class _AssistantMarkdown extends StatelessWidget {
       child: DefaultTextStyle(
         style: TextStyle(color: colors.text, fontSize: 14, height: 1.4),
         child: GptMarkdown(
-          text,
+          prepared.markdown,
+          // 출처 메타데이터가 뒤늦게 도착하면 본문이 같아도 인용 분류를 다시 계산한다
+          key: ValueKey(prepared.citationKey),
           style: TextStyle(color: colors.text, fontSize: 14, height: 1.4),
-          inlineComponents: _answerInlineComponents,
+          inlineComponents: inlineComponents,
           // 본문 이미지는 http(s)만 불러온다. 다른 스킴은 요청 자체를 만들지 않는다.
           imageBuilder: (context, url, width, height) {
             final uri = Uri.tryParse(url.trim());
@@ -217,20 +237,160 @@ class _AssistantMarkdown extends StatelessWidget {
                 TextSpan(text: span.toPlainText(), style: style),
               );
             }
+            final link = parseExternalLinkInfo(url);
+            final isQuietCitation =
+                link != null &&
+                (link.isZiggleNotice ||
+                    citationSourceFor(url, sources) != null);
+            final linkColor = isQuietCitation ? colors.text : colors.primary;
+            final underlineColor = isQuietCitation
+                ? colors.text.withValues(alpha: 0.25)
+                : colors.primary;
             return GestureDetector(
               onTap: () => openExternalLink(url),
               child: Text.rich(
                 span,
                 style: style.copyWith(
-                  color: colors.primary,
+                  color: linkColor,
                   decoration: TextDecoration.underline,
-                  decorationColor: colors.primary,
+                  decorationColor: underlineColor,
                 ),
               ),
             );
           },
         ),
       ),
+    );
+  }
+}
+
+/// 치환된 인라인 인용 토큰(`\uE000CITE:N\uE001`)을 웹 위젯과 같은 둥근 배지로 렌더링한다.
+class _CitationChipMd extends InlineMd {
+  _CitationChipMd({required this.badges, required this.colors});
+
+  final List<CitationBadgeData> badges;
+  final GistChatbotColors colors;
+
+  @override
+  RegExp get exp => citationBadgeTokenPattern;
+
+  @override
+  InlineSpan span(BuildContext context, String text, GptMarkdownConfig config) {
+    final match = citationBadgeTokenPattern.firstMatch(text);
+    final index = match == null ? null : int.tryParse(match.group(1)!);
+    if (index == null || index < 0 || index >= badges.length) {
+      return const TextSpan();
+    }
+    return WidgetSpan(
+      alignment: PlaceholderAlignment.middle,
+      child: _CitationChip(badge: badges[index], colors: colors),
+    );
+  }
+}
+
+/// 본문 내 인라인 출처 배지 (Ziggle 심볼 또는 사이트 파비콘 + 짧은 라벨)
+class _CitationChip extends StatelessWidget {
+  const _CitationChip({required this.badge, required this.colors});
+
+  final CitationBadgeData badge;
+  final GistChatbotColors colors;
+
+  @override
+  Widget build(BuildContext context) {
+    final chipBg = Color.alphaBlend(
+      colors.textSecondary.withValues(alpha: 0.10),
+      colors.assistantMessageBg,
+    );
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 2),
+      child: Semantics(
+        container: true,
+        link: true,
+        label: '${badge.title} — ${badge.label} 출처',
+        excludeSemantics: true,
+        onTap: () => openExternalLink(badge.url),
+        child: Tooltip(
+          message: badge.title,
+          excludeFromSemantics: true,
+          decoration: BoxDecoration(
+            color: colors.assistantMessageBg,
+            borderRadius: BorderRadius.circular(6),
+            border: Border.all(color: colors.border),
+            boxShadow: const [
+              BoxShadow(
+                color: Color(0x14000000),
+                blurRadius: 8,
+                offset: Offset(0, 2),
+              ),
+            ],
+          ),
+          textStyle: TextStyle(fontSize: 11, height: 1.35, color: colors.text),
+          child: Pressable(
+            onTap: () => openExternalLink(badge.url),
+            pressedScale: 0.95,
+            child: Container(
+              constraints: const BoxConstraints(maxWidth: 180),
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              decoration: BoxDecoration(
+                color: chipBg,
+                borderRadius: BorderRadius.circular(999),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _SourceBrandMark(link: badge.link, colors: colors, size: 13),
+                  const SizedBox(width: 4),
+                  Flexible(
+                    child: Text(
+                      badge.label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11,
+                        height: 1.25,
+                        fontWeight: FontWeight.w500,
+                        color: colors.textSecondary,
+                        leadingDistribution: TextLeadingDistribution.even,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SourceBrandMark extends StatelessWidget {
+  const _SourceBrandMark({
+    required this.link,
+    required this.colors,
+    required this.size,
+  });
+
+  final ExternalLinkInfo link;
+  final GistChatbotColors colors;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    if (link.isZiggleNotice) {
+      return SvgPicture.asset(
+        'packages/gist_chatbot_flutter/assets/images/ziggle_symbol.svg',
+        width: size,
+        height: size,
+      );
+    }
+    return Image.network(
+      link.faviconUrl,
+      width: size,
+      height: size,
+      fit: BoxFit.contain,
+      errorBuilder: (_, _, _) =>
+          Icon(Icons.public, size: size - 1, color: colors.textSecondary),
     );
   }
 }
@@ -315,6 +475,17 @@ class _SourceBadge extends StatelessWidget {
   }
 
   Widget _buildBadge(IconData icon) {
+    final link = source.kind == ChatSourceKind.notice
+        ? parseExternalLinkInfo(source.url)
+        : null;
+    final leading = link != null && link.isZiggleNotice
+        ? SvgPicture.asset(
+            'packages/gist_chatbot_flutter/assets/images/ziggle_symbol.svg',
+            width: 13,
+            height: 13,
+          )
+        : Icon(icon, size: 12, color: colors.text);
+
     return Pressable(
       onTap: () => openExternalLink(source.url),
       child: Container(
@@ -327,7 +498,7 @@ class _SourceBadge extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: 12, color: colors.text),
+            leading,
             const SizedBox(width: 6),
             Flexible(
               child: Text(

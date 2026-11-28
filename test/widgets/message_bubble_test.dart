@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gist_chatbot_flutter/src/config/gist_chatbot_config.dart';
 import 'package:gist_chatbot_flutter/src/state/chat_message.dart';
@@ -139,6 +140,99 @@ void main() {
       expect(rendered.any((span) => hasUnderline(span, '안내')), isTrue);
       expect(rendered.any((span) => hasUnderline(span, '스크립트')), isFalse);
       expect(plain, contains('스크립트'));
+    });
+
+    testWidgets(
+      'renders Ziggle citations once as a compact pill badge and hides repeats',
+      (tester) async {
+        const noticeUrl = 'https://ziggle.gistory.me/notice/42';
+        const noticeTitle = '인문사회과학부 런치톡 안내';
+        await tester.pumpWidget(
+          const MaterialApp(
+            home: Scaffold(
+              body: MessageBubble(
+                message: ChatMessage(
+                  id: 'cite',
+                  role: MessageRole.assistant,
+                  text:
+                      '행사 공지입니다 [$noticeTitle]($noticeUrl)\n'
+                      '- 행사명: 런치 톡 [$noticeTitle]($noticeUrl)\n'
+                      '- 대상: 학생 누구나 [$noticeTitle]($noticeUrl)',
+                  sources: [
+                    ChatSource(
+                      type: 'url',
+                      url: noticeUrl,
+                      title: noticeTitle,
+                      kind: ChatSourceKind.notice,
+                    ),
+                  ],
+                ),
+                colors: colors,
+              ),
+            ),
+          ),
+        );
+
+        // 본문 인라인 배지는 1개만 표시된다
+        expect(find.text('Ziggle'), findsOneWidget);
+        expect(
+          find.bySemanticsLabel('$noticeTitle — Ziggle 출처'),
+          findsOneWidget,
+        );
+        // 본문에서 반복된 긴 공지 제목 링크는 제거되고 하단 출처 목록에만 1회 남는다
+        expect(find.textContaining(noticeTitle), findsOneWidget);
+      },
+    );
+
+    testWidgets('reclassifies inline web citation when sources arrive late', (
+      tester,
+    ) async {
+      const webUrl = 'https://www.gist.ac.kr/kr/notice';
+      const answer = '학사 안내를 확인하세요 [학사 안내]($webUrl)';
+
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: MessageBubble(
+              message: ChatMessage(
+                id: 'late',
+                role: MessageRole.assistant,
+                text: answer,
+              ),
+              colors: colors,
+            ),
+          ),
+        ),
+      );
+
+      expect(find.bySemanticsLabel('학사 안내 — gist.ac.kr 출처'), findsNothing);
+
+      // 스트림 종료 후 sources 메타데이터가 뒤늦게 채워지면 배지로 갱신된다
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: MessageBubble(
+              message: ChatMessage(
+                id: 'late',
+                role: MessageRole.assistant,
+                text: answer,
+                sources: [
+                  ChatSource(
+                    type: 'url',
+                    url: webUrl,
+                    title: '학사 안내',
+                    kind: ChatSourceKind.web,
+                  ),
+                ],
+              ),
+              colors: colors,
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      expect(find.bySemanticsLabel('학사 안내 — gist.ac.kr 출처'), findsOneWidget);
     });
 
     testWidgets('shows loading indicator while streaming placeholder', (
@@ -414,7 +508,7 @@ void main() {
       );
 
       expect(find.byIcon(Icons.description_outlined), findsOneWidget);
-      expect(find.byIcon(Icons.campaign_outlined), findsOneWidget);
+      expect(find.byType(SvgPicture), findsOneWidget);
       expect(find.byIcon(Icons.public), findsNWidgets(2));
       expect(find.text('gist.ac.kr'), findsOneWidget);
       // 공식 도메인이 아닌 웹 출처에만 외부 표시
