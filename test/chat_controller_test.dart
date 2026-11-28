@@ -769,5 +769,28 @@ void main() {
 
       expect(answer().text, contains('JPEG·PNG·WebP'));
     });
+
+    test(
+      'does not recover an image question from history by matching text alone',
+      () async {
+        // 같은 텍스트의 이전 답변이 히스토리에 있더라도 이미지 첨부 요청은 텍스트만으로 복구하지 않는다
+        api.history = const [
+          ChatMessageDto(
+            id: 'a-prev',
+            role: 'assistant',
+            content: '이전 이미지에 대한 답변',
+          ),
+          ChatMessageDto(id: 'u-prev', role: 'user', content: '이 사진 설명해줘'),
+        ];
+
+        sent = controller.sendMessage('이 사진 설명해줘', images: [sampleImage]);
+        await pumpEventQueue();
+        api.fail(ChatStreamIncompleteException());
+        await sent;
+
+        expect(answer().serverId, isNull);
+        expect(answer().text, isNot(contains('이전 이미지에 대한 답변')));
+      },
+    );
   });
 }

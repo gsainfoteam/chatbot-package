@@ -471,7 +471,12 @@ class ChatController extends ChangeNotifier {
       );
       notifyListeners();
 
-      if (sessionReady && _mayBeStored(e) && trimmed.isNotEmpty) {
+      // 이미지 첨부 요청은 히스토리의 사용자 메시지에 첨부 식별자가 없어
+      // 텍스트만으로 대조하면 같은 텍스트의 이전 이미지 답변이 잘못 연결될 수 있다.
+      if (sessionReady &&
+          _mayBeStored(e) &&
+          trimmed.isNotEmpty &&
+          attached.isEmpty) {
         await _recoverAnswer(assistantId, trimmed);
       }
     } finally {

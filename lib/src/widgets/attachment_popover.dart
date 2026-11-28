@@ -31,6 +31,7 @@ class _AttachmentPopoverButtonState extends State<AttachmentPopoverButton>
   final _layerLink = LayerLink();
   late final AnimationController _animation;
   late final Animation<double> _curved;
+  bool _focused = false;
 
   bool get _isOpen => _portalController.isShowing;
 
@@ -115,34 +116,63 @@ class _AttachmentPopoverButtonState extends State<AttachmentPopoverButton>
         link: _layerLink,
         child: Tooltip(
           message: '이미지 첨부',
-          child: Opacity(
-            opacity: widget.disabled ? 0.4 : 1,
-            child: Pressable(
-              onTap: widget.disabled ? null : _toggle,
-              pressedScale: 0.92,
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 140),
-                width: 40,
-                height: 40,
-                decoration: BoxDecoration(
-                  color: open
-                      ? colors.primary.withValues(alpha: 0.10)
-                      : colors.background,
-                  shape: BoxShape.circle,
-                  border: Border.all(
-                    color: open
-                        ? colors.primary.withValues(alpha: 0.30)
-                        : colors.border,
-                  ),
+          excludeFromSemantics: true,
+          child: Semantics(
+            button: true,
+            enabled: !widget.disabled,
+            label: '이미지 첨부',
+            child: FocusableActionDetector(
+              enabled: !widget.disabled,
+              onShowFocusHighlight: (focused) {
+                if (_focused != focused) setState(() => _focused = focused);
+              },
+              actions: {
+                ActivateIntent: CallbackAction<ActivateIntent>(
+                  onInvoke: (_) {
+                    _toggle();
+                    return null;
+                  },
                 ),
-                child: Center(
-                  child: AnimatedRotation(
-                    turns: open ? 0.125 : 0,
+                DismissIntent: CallbackAction<DismissIntent>(
+                  onInvoke: (_) {
+                    if (_isOpen) _close();
+                    return null;
+                  },
+                ),
+              },
+              child: Opacity(
+                opacity: widget.disabled ? 0.4 : 1,
+                child: Pressable(
+                  onTap: widget.disabled ? null : _toggle,
+                  pressedScale: 0.92,
+                  child: AnimatedContainer(
                     duration: const Duration(milliseconds: 140),
-                    child: Icon(
-                      Icons.add_rounded,
-                      size: 22,
-                      color: open ? colors.primary : colors.textSecondary,
+                    width: 40,
+                    height: 40,
+                    decoration: BoxDecoration(
+                      color: open
+                          ? colors.primary.withValues(alpha: 0.10)
+                          : colors.background,
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                        color: _focused
+                            ? colors.primary
+                            : open
+                            ? colors.primary.withValues(alpha: 0.30)
+                            : colors.border,
+                        width: _focused ? 1.5 : 1,
+                      ),
+                    ),
+                    child: Center(
+                      child: AnimatedRotation(
+                        turns: open ? 0.125 : 0,
+                        duration: const Duration(milliseconds: 140),
+                        child: Icon(
+                          Icons.add_rounded,
+                          size: 22,
+                          color: open ? colors.primary : colors.textSecondary,
+                        ),
+                      ),
                     ),
                   ),
                 ),
@@ -208,31 +238,35 @@ class _PopoverOverlay extends StatelessWidget {
                     ),
                   ],
                 ),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    _PopoverItem(
-                      icon: Icons.photo_camera_outlined,
-                      label: '사진 촬영',
-                      colors: colors,
-                      onTap: () => onSelect(ChatImageSource.camera),
-                    ),
-                    Container(
-                      height: 1,
-                      margin: const EdgeInsets.symmetric(
-                        horizontal: 6,
-                        vertical: 2,
+                child: FocusTraversalGroup(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      _PopoverItem(
+                        icon: Icons.photo_camera_outlined,
+                        label: '사진 촬영',
+                        colors: colors,
+                        onTap: () => onSelect(ChatImageSource.camera),
+                        onDismiss: onDismiss,
                       ),
-                      color: colors.border.withValues(alpha: 0.7),
-                    ),
-                    _PopoverItem(
-                      icon: Icons.photo_library_outlined,
-                      label: '갤러리에서 선택',
-                      colors: colors,
-                      onTap: () => onSelect(ChatImageSource.gallery),
-                    ),
-                  ],
+                      Container(
+                        height: 1,
+                        margin: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 2,
+                        ),
+                        color: colors.border.withValues(alpha: 0.7),
+                      ),
+                      _PopoverItem(
+                        icon: Icons.photo_library_outlined,
+                        label: '갤러리에서 선택',
+                        colors: colors,
+                        onTap: () => onSelect(ChatImageSource.gallery),
+                        onDismiss: onDismiss,
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -243,42 +277,81 @@ class _PopoverOverlay extends StatelessWidget {
   }
 }
 
-class _PopoverItem extends StatelessWidget {
+class _PopoverItem extends StatefulWidget {
   const _PopoverItem({
     required this.icon,
     required this.label,
     required this.colors,
     required this.onTap,
+    required this.onDismiss,
   });
 
   final IconData icon;
   final String label;
   final GistChatbotColors colors;
   final VoidCallback onTap;
+  final VoidCallback onDismiss;
+
+  @override
+  State<_PopoverItem> createState() => _PopoverItemState();
+}
+
+class _PopoverItemState extends State<_PopoverItem> {
+  bool _focused = false;
 
   @override
   Widget build(BuildContext context) {
-    return Pressable(
-      onTap: onTap,
-      pressedScale: 0.97,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
-        child: Row(
-          children: [
-            Icon(icon, size: 18, color: colors.textSecondary),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Text(
-                label,
-                style: TextStyle(
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w500,
-                  color: colors.text,
-                  height: 1.2,
-                ),
-              ),
+    final colors = widget.colors;
+    return Semantics(
+      button: true,
+      label: widget.label,
+      child: FocusableActionDetector(
+        onShowFocusHighlight: (focused) {
+          if (_focused != focused) setState(() => _focused = focused);
+        },
+        actions: {
+          ActivateIntent: CallbackAction<ActivateIntent>(
+            onInvoke: (_) {
+              widget.onTap();
+              return null;
+            },
+          ),
+          DismissIntent: CallbackAction<DismissIntent>(
+            onInvoke: (_) {
+              widget.onDismiss();
+              return null;
+            },
+          ),
+        },
+        child: Pressable(
+          onTap: widget.onTap,
+          pressedScale: 0.97,
+          child: Container(
+            decoration: BoxDecoration(
+              color: _focused
+                  ? colors.primary.withValues(alpha: 0.08)
+                  : Colors.transparent,
+              borderRadius: BorderRadius.circular(8),
             ),
-          ],
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+            child: Row(
+              children: [
+                Icon(widget.icon, size: 18, color: colors.textSecondary),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    widget.label,
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w500,
+                      color: colors.text,
+                      height: 1.2,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
       ),
     );

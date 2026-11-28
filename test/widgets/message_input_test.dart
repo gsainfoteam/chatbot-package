@@ -1,7 +1,8 @@
+import 'dart:async';
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gist_chatbot_flutter/src/api/chat_api_types.dart';
 import 'package:gist_chatbot_flutter/src/config/gist_chatbot_config.dart';
@@ -195,4 +196,76 @@ void main() {
       expect(find.textContaining('카메라 접근 권한'), findsOneWidget);
     },
   );
+
+  testWidgets('supports keyboard focus and activation for attach popover', (
+    tester,
+  ) async {
+    final picker = _FakeImagePicker(
+      (source, maxCount) async => ImagePickResult(
+        images: [PickedImageData(bytes: _validPng, name: 'kb.png')],
+        overflowed: true,
+      ),
+    );
+    await pumpInput(tester, imagePicker: picker);
+
+    // 첨부 버튼에 포커스를 주고 Enter로 팝오버를 연다
+    final attachFocus = Focus.of(
+      tester.element(find.byIcon(Icons.add_rounded)),
+    );
+    attachFocus.requestFocus();
+    await tester.pump();
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(find.text('사진 촬영'), findsOneWidget);
+
+    // 메뉴 항목에 포커스를 주고 Space로 선택한다
+    final galleryFocus = Focus.of(tester.element(find.text('갤러리에서 선택')));
+    galleryFocus.requestFocus();
+    await tester.pump();
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.pumpAndSettle();
+
+    expect(picker.lastSource, ChatImageSource.gallery);
+    expect(find.byTooltip('이미지 제거'), findsOneWidget);
+    // 선택기에서 overflowed가 전달되면 초과 안내도 유지된다
+    expect(find.textContaining('최대 3장'), findsOneWidget);
+  });
+
+  testWidgets('blocks sending while image picking is in progress', (
+    tester,
+  ) async {
+    final pickCompleter = Completer<ImagePickResult>();
+    final picker = _FakeImagePicker((source, maxCount) => pickCompleter.future);
+    final sent = await pumpInput(tester, imagePicker: picker);
+
+    await tester.enterText(find.byType(TextField), '사진과 함께 보낼 질문');
+    await tester.pump();
+
+    await tester.tap(find.byTooltip('이미지 첨부'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('사진 촬영'));
+    await tester.pump();
+
+    // 선택 중에는 버튼 탭과 키보드 제출 모두 막힌다
+    await tester.tap(find.byTooltip('전송'));
+    await tester.testTextInput.receiveAction(TextInputAction.send);
+    await tester.pump();
+    expect(sent, isEmpty);
+
+    // 선택 완료 후에는 텍스트와 이미지가 함께 전송된다
+    pickCompleter.complete(
+      ImagePickResult(
+        images: [PickedImageData(bytes: _validPng, name: 'shot.png')],
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('전송'));
+    await tester.pump();
+    expect(sent, hasLength(1));
+    expect(sent.single.text, '사진과 함께 보낼 질문');
+    expect(sent.single.images, hasLength(1));
+  });
 }

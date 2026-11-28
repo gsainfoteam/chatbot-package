@@ -15,10 +15,17 @@ class PickedImageData {
 
 /// 이미지 선택 결과. 사용자가 취소하면 images가 비어 있고 errorMessage도 null이다.
 class ImagePickResult {
-  const ImagePickResult({this.images = const [], this.errorMessage});
+  const ImagePickResult({
+    this.images = const [],
+    this.errorMessage,
+    this.overflowed = false,
+  });
 
   final List<PickedImageData> images;
   final String? errorMessage;
+
+  /// 플랫폼 선택기가 `maxCount`를 초과해 반환해 일부 파일만 읽어 들였는지 여부
+  final bool overflowed;
 }
 
 /// 카메라·갤러리 이미지 선택 추상화 (테스트에서 목으로 교체 가능)
@@ -78,13 +85,16 @@ class DefaultChatImagePicker implements ChatImagePicker {
 
       if (files.isEmpty) return const ImagePickResult();
 
+      // 일부 플랫폼은 pickMultiImage의 limit을 무시할 수 있어 읽기 전에 상한을 적용한다
+      final overflowed = files.length > maxCount;
+      final selected = overflowed ? files.take(maxCount) : files;
       final picked = <PickedImageData>[];
-      for (final file in files) {
+      for (final file in selected) {
         picked.add(
           PickedImageData(bytes: await file.readAsBytes(), name: file.name),
         );
       }
-      return ImagePickResult(images: picked);
+      return ImagePickResult(images: picked, overflowed: overflowed);
     } on PlatformException catch (e) {
       debugPrint('GistChatbot: image picker failed (${e.code}) - ${e.message}');
       return ImagePickResult(errorMessage: _platformErrorMessage(e, source));

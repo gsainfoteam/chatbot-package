@@ -106,7 +106,7 @@ class _MessageInputState extends State<MessageInput> {
       return;
     }
 
-    var overflowed = false;
+    var overflowed = result.overflowed;
     ImageValidationError? firstValidationError;
     final added = <ChatImageAttachment>[];
 
@@ -156,7 +156,9 @@ class _MessageInputState extends State<MessageInput> {
 
   void _submit() {
     final text = _controller.text.trim();
-    if ((text.isEmpty && _attachments.isEmpty) || widget.loading) return;
+    if ((text.isEmpty && _attachments.isEmpty) || widget.loading || _picking) {
+      return;
+    }
     if (SendChatRequest.lengthOf(text) > SendChatRequest.maxQuestionLength) {
       return;
     }
@@ -175,7 +177,10 @@ class _MessageInputState extends State<MessageInput> {
   Widget build(BuildContext context) {
     final colors = widget.colors;
     final canSend =
-        (_hasText || _attachments.isNotEmpty) && !_tooLong && !widget.loading;
+        (_hasText || _attachments.isNotEmpty) &&
+        !_tooLong &&
+        !widget.loading &&
+        !_picking;
     final attachDisabled =
         widget.loading ||
         _picking ||
