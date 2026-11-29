@@ -1,3 +1,12 @@
+## 1.0.1
+
+- Question limits follow the widget key. The package stores a random device id
+  and sends it as `clientId` on session issue unless `GistChatbotConfig.clientId`
+  is set, so later sessions on the same device share the limit. A saved session
+  is reused only for the widget key that created it. The limit banner counts
+  down from the 429 body's `retryAfterSeconds` and shows that key's
+  `limit` and `windowSeconds`
+
 ## 1.0.0
 
 - Image question attachments: attach up to 3 static JPEG, PNG, or WebP images

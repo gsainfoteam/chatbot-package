@@ -252,24 +252,27 @@ class ChatController extends ChangeNotifier {
       .whenComplete(() => _sessionInFlight = null);
 
   Future<String> _loadOrCreateSession() async {
-    var token = await _sessionManager.loadSession();
+    var token = await _sessionManager.loadSession(_config.widgetKey);
     if (token != null) {
       _apiClient.setSessionToken(token);
       return token;
     }
     final appId = await resolveAppId(_config.appId);
     _resolvedAppId = appId;
+    // 같은 clientId면 세션을 새로 받아도 위젯 키의 질문 한도가 이어진다.
+    final clientId = await _sessionManager.resolveClientId(_config.clientId);
     final response = await _apiClient.createSession(
       api.CreateSessionRequest(
         widgetKey: _config.widgetKey,
         appId: appId,
-        clientId: _config.clientId,
+        clientId: clientId,
       ),
     );
     _apiClient.setSessionToken(response.sessionToken);
     await _sessionManager.saveSession(
       response.sessionToken,
       response.expiresIn,
+      widgetKey: _config.widgetKey,
     );
     return response.sessionToken;
   }

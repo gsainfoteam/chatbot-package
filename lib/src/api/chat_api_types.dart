@@ -16,8 +16,8 @@ class CreateSessionRequest {
   final String clientType;
   final String appId;
 
-  /// 기기에 저장해 둔 무작위 ID. 같은 값을 보낸 세션끼리 질문 한도를 함께 센다.
-  /// 없으면 보내지 않고, 서버는 세션마다 따로 센다.
+  /// 질문 한도를 함께 셀 사용자 식별자 (1~128자).
+  /// 컨트롤러는 호스트 지정 값이나 기기에 저장한 무작위 ID를 항상 넣는다.
   final String? clientId;
 
   Map<String, dynamic> toJson() => {
