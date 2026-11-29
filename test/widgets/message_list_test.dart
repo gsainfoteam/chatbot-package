@@ -49,7 +49,7 @@ class _FakeApiClient extends Fake implements ChatApiClient {
 
 class _FakeSessionManager extends Fake implements SessionManager {
   @override
-  Future<String?> loadSession() async => 'session-token';
+  Future<String?> loadSession(String widgetKey) async => 'session-token';
 }
 
 const _config = GistChatbotConfig(widgetKey: 'wk_test');

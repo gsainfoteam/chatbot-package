@@ -14,7 +14,7 @@ GIST 챗봇 Flutter 패키지 - 웹 위젯과 동일한 채팅 경험을 앱에�
 - 스트리밍 중지 (중지 버튼)
 - 로딩 단계 문구 (자료를 찾아보는 중 → 파일을 읽어보는 중 → 조금 더 생각 중)
 - 답변 피드백 (도움이 됐어요/안 됐어요) + BAD 시 1회 재생성
-- 세션당 질문 5회 제한 시 안내 배너 + 재시도 카운트다운
+- 위젯 키 질문 한도에 걸리면 안내 배너와 재시도 카운트다운
 - 대화 세션 유지 (SharedPreferences)
 - 출처 링크/이미지를 외부 브라우저로 열기
 
@@ -22,7 +22,7 @@ GIST 챗봇 Flutter 패키지 - 웹 위젯과 동일한 채팅 경험을 앱에�
 
 ```yaml
 dependencies:
-  gist_chatbot_flutter: ^0.1.0
+  gist_chatbot_flutter: ^1.0.1
 ```
 
 ## 사용법
@@ -81,6 +81,7 @@ class _MyHomePageState extends State<MyHomePage> {
 | `resourceCenterUrl` | X    | 출처 리소스 베이스 URL. 기본값은 운영 리소스 센터                |
 | `appId`             | X    | 앱 식별자. null이면 package_info_plus로 자동 획득                |
 | `accessToken`       | X    | OAuth 등 인증 토큰 (선택)                                        |
+| `clientId`          | X    | 질문 한도를 공유할 사용자 ID (1~128자). 비우면 기기에 저장한 무작위 ID를 보냄 |
 | `reportUrl`             | X    | 헤더 신고 버튼 URL (기본: cs.gistory.me)                         |
 | `enableImageAttachment` | X    | 이미지 첨부(카메라·갤러리) 활성화 여부 (기본: `true`)            |
 | `colors`                | X    | 색상 커스터마이징 (웹 위젯 CSS 변수와 동일한 팔레트)             |
@@ -103,13 +104,20 @@ class _MyHomePageState extends State<MyHomePage> {
 
 ## API (앱 전용 명세)
 
-- `POST /api/v1/widget/auth/session` — 세션 발급 (body: widgetKey, clientType: "app", appId)
+- `POST /api/v1/widget/auth/session` — 세션 발급 (body: widgetKey, clientType: "app", appId, clientId)
 - `GET /api/v1/widget/messages` — 대화 내역 조회 (스트림 완료 후 서버 메시지 ID 연결에 사용)
 - `POST /api/v1/widget/messages/chat/stream` — 챗봇 질의 (SSE 스트리밍)
 - `POST /api/v1/widget/messages/{id}/regenerate/stream` — 답변 재생성 (SSE 스트리밍)
 - `PUT /api/v1/widget/messages/{id}/feedback` — 답변 피드백 (rating: GOOD | BAD)
 
-세션당 user 질문은 **최대 5회**입니다. 초과 시 안내 배너와 함께 세션 만료까지 남은 시간이 표시됩니다.
+질문 횟수는 위젯 키에 설정된 기간 한도를 따릅니다. 한도를 설정하지 않은 키는 제한이 없습니다.
+한도를 넘기면 429 응답의 `limit`, `windowSeconds`, `retryAfterSeconds`로 안내 배너와
+다시 질문할 수 있는 시각을 보여 줍니다. `limit`이 없는 429는 일시적인 요청 제한이며,
+잠시 후 다시 시도하라는 안내를 보여 줍니다. 답변 재생성은 질문 횟수를 더 쓰지 않습니다.
+
+세션 발급 때 `clientId`를 보냅니다. `GistChatbotConfig.clientId`를 지정하면 그 값을 쓰고,
+비워 두면 이 기기에 저장한 무작위 ID를 다시 보냅니다. 같은 ID로 발급한 세션은 질문 한도를
+함께 셉니다. 저장된 세션 토큰은 그 토큰을 발급한 위젯 키에서만 다시 씁니다.
 
 ## 라이선스
 

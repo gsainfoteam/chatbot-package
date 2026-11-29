@@ -358,11 +358,11 @@ void main() {
       );
     });
 
-    test('429 with limit is the session question limit', () async {
+    test('429 with limit is the widget key question limit', () async {
       try {
         await send(
           rawClient(
-            '{"statusCode":429,"message":"이 세션에서는 최대 5개의 질문만 가능합니다.","limit":5}',
+            '{"statusCode":429,"message":"질문 한도를 모두 사용했습니다. 잠시 후 다시 질문해 주세요.","limit":20,"windowSeconds":86400,"retryAfterSeconds":3600}',
             status: 429,
             headers: {'content-type': 'application/json'},
           ),
@@ -370,7 +370,9 @@ void main() {
         fail('should throw');
       } on ChatApiException catch (e) {
         expect(e.statusCode, 429);
-        expect(e.limit, 5);
+        expect(e.limit, 20);
+        expect(e.windowSeconds, 86400);
+        expect(e.retryAfterSeconds, 3600);
         expect(e.isQuestionLimit, isTrue);
       }
     });

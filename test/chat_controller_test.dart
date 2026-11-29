@@ -43,8 +43,21 @@ class _FakeApiClient extends Fake implements ChatApiClient {
     return _response!.future;
   }
 
+  CreateSessionRequest? createdSession;
+
   @override
   void setSessionToken(String? value) {}
+
+  @override
+  Future<CreateSessionResponse> createSession(
+    CreateSessionRequest request,
+  ) async {
+    createdSession = request;
+    return const CreateSessionResponse(
+      sessionToken: 'new-token',
+      expiresIn: 1800,
+    );
+  }
 
   @override
   Future<SendChatResponse> sendChatMessage(
@@ -124,13 +137,38 @@ class _FakeApiClient extends Fake implements ChatApiClient {
 class _FakeSessionManager extends Fake implements SessionManager {
   bool cleared = false;
 
+  /// null이면 저장된 세션이 없어 새로 발급한다
+  String? token = 'session-token';
+  String? loadedKey;
+  String? savedToken;
+  String? savedWidgetKey;
+
   /// 설정하면 세션 확인이 이 시점까지 끝나지 않는다
   Completer<void>? gate;
 
   @override
-  Future<String?> loadSession() async {
+  Future<String?> loadSession(String widgetKey) async {
     await gate?.future;
-    return 'session-token';
+    loadedKey = widgetKey;
+    return token;
+  }
+
+  @override
+  Future<void> saveSession(
+    String token,
+    int expiresInSeconds, {
+    required String widgetKey,
+  }) async {
+    savedToken = token;
+    savedWidgetKey = widgetKey;
+    this.token = token;
+  }
+
+  @override
+  Future<String> resolveClientId(String? configured) async {
+    final trimmed = configured?.trim();
+    if (trimmed != null && trimmed.isNotEmpty) return trimmed;
+    return 'device-client-id';
   }
 
   @override
@@ -350,23 +388,91 @@ void main() {
     });
   });
 
+  group('ChatController session', () {
+    ChatController openWith(GistChatbotConfig config) {
+      controller.dispose();
+      session.token = null;
+      controller = ChatController(
+        config: config,
+        apiClient: api,
+        sessionManager: session,
+      );
+      return controller;
+    }
+
+    test(
+      'a new session sends the device client id for this widget key',
+      () async {
+        openWith(
+          const GistChatbotConfig(
+            widgetKey: 'wk_test',
+            appId: 'com.example.app',
+          ),
+        );
+        await ask('질문');
+
+        expect(session.loadedKey, 'wk_test');
+        expect(api.createdSession?.widgetKey, 'wk_test');
+        expect(api.createdSession?.appId, 'com.example.app');
+        expect(api.createdSession?.clientId, 'device-client-id');
+        expect(session.savedWidgetKey, 'wk_test');
+        expect(session.savedToken, 'new-token');
+      },
+    );
+
+    test('a configured client id is sent instead of the device id', () async {
+      openWith(
+        const GistChatbotConfig(
+          widgetKey: 'wk_test',
+          appId: 'com.example.app',
+          clientId: '  user-42  ',
+        ),
+      );
+      await ask('질문');
+
+      expect(api.createdSession?.clientId, 'user-42');
+    });
+  });
+
   group('ChatController stream errors', () {
     test('the question limit shows the banner instead of an answer', () async {
-      await ask('여섯 번째 질문');
+      await ask('질문');
       api.fail(
         ChatApiException(
-          '이 세션에서는 최대 5개의 질문만 가능합니다.',
+          '질문 한도를 모두 사용했습니다. 잠시 후 다시 질문해 주세요.',
           statusCode: 429,
-          limit: 5,
+          limit: 20,
+          windowSeconds: 86400,
+          retryAfterSeconds: 3600,
         ),
       );
       await sent;
       await pumpEventQueue();
 
-      expect(controller.rateLimitRetryAt, 1900000000000);
-      expect(controller.questionLimit, 5);
+      expect(controller.questionLimit, 20);
+      expect(controller.questionWindowSeconds, 86400);
+      final remainingMs =
+          controller.rateLimitRetryAt! - DateTime.now().millisecondsSinceEpoch;
+      expect(remainingMs, greaterThan(3590 * 1000));
+      expect(remainingMs, lessThanOrEqualTo(3600 * 1000));
       expect(answer().role, MessageRole.user);
     });
+
+    test(
+      'a question limit without retryAfterSeconds waits for the session',
+      () async {
+        await ask('질문');
+        api.fail(
+          ChatApiException('질문 한도를 모두 사용했습니다.', statusCode: 429, limit: 20),
+        );
+        await sent;
+        await pumpEventQueue();
+
+        expect(controller.rateLimitRetryAt, 1900000000000);
+        expect(controller.questionLimit, 20);
+        expect(answer().role, MessageRole.user);
+      },
+    );
 
     test('a throttle 429 explains itself without the banner', () async {
       await ask('질문');
