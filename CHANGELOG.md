@@ -1,3 +1,7 @@
+## 1.0.3
+
+- Shorten the initial input hint to “무엇이든 물어보세요” so it fits on one line on narrow mobile screens
+
 ## 1.0.2
 
 - Use the current web chat logo and remove the Beta badge from the header

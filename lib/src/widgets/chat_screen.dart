@@ -60,7 +60,7 @@ class _ChatScreenState extends State<ChatScreen> {
             colors: colors,
             loading: controller.loading,
             placeholder: controller.showFrequentQuestions
-                ? '수강신청, 기숙사, 학교생활… 편하게 물어보세요'
+                ? '무엇이든 물어보세요'
                 : '이어서 질문해 주세요',
             enableImageAttachment: widget.config.enableImageAttachment,
           ),

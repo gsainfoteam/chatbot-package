@@ -20,7 +20,7 @@ A Flutter package for the GIST chatbot - the same chat experience as the web wid
 
 ```yaml
 dependencies:
-  gist_chatbot_flutter: ^1.0.2
+  gist_chatbot_flutter: ^1.0.3
 ```
 
 ## Usage

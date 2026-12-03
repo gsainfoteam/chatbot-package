@@ -22,7 +22,7 @@ GIST 챗봇 Flutter 패키지 - 웹 위젯과 동일한 채팅 경험을 앱에�
 
 ```yaml
 dependencies:
-  gist_chatbot_flutter: ^1.0.2
+  gist_chatbot_flutter: ^1.0.3
 ```
 
 ## 사용법
