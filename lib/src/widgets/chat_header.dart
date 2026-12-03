@@ -5,7 +5,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../config/gist_chatbot_config.dart';
 import 'pressable.dart';
 
-/// 패널 헤더: 로고 + 타이틀 + Beta + Powered by / 신고 · 안내 · 닫기 (웹 위젯과 동일)
+/// 패널 헤더: 로고 + 타이틀 + Powered by / 신고 · 안내 · 닫기 (웹 위젯과 동일)
 class ChatHeader extends StatelessWidget {
   const ChatHeader({super.key, required this.config, required this.onClose});
 
@@ -33,52 +33,18 @@ class ChatHeader extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
-                  children: [
-                    Flexible(
-                      child: Text(
-                        'GIST 챗봇',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w600,
-                          letterSpacing: -0.3,
-                          color: colors.text,
-                          height: 1.2,
-                          leadingDistribution: TextLeadingDistribution.even,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 6,
-                        vertical: 2,
-                      ),
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(999),
-                        color: colors.primary.withValues(alpha: 0.10),
-                        border: Border.all(
-                          color: colors.primary.withValues(alpha: 0.20),
-                        ),
-                      ),
-                      child: Text(
-                        'Beta',
-                        style: TextStyle(
-                          fontSize: 10,
-                          fontWeight: FontWeight.w600,
-                          color: colors.primary,
-                          height: 1.1,
-                          leadingDistribution: TextLeadingDistribution.even,
-                        ),
-                        textHeightBehavior: const TextHeightBehavior(
-                          applyHeightToFirstAscent: true,
-                          applyHeightToLastDescent: true,
-                        ),
-                      ),
-                    ),
-                  ],
+                Text(
+                  'GIST 챗봇',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: -0.3,
+                    color: colors.text,
+                    height: 1.2,
+                    leadingDistribution: TextLeadingDistribution.even,
+                  ),
                 ),
                 const SizedBox(height: 3),
                 Row(
@@ -191,7 +157,7 @@ class _DisclaimerButton extends StatelessWidget {
         ],
       ),
       textStyle: TextStyle(fontSize: 11, height: 1.5, color: colors.text),
-      message: '챗봇의 답변은 부정확할 수 있으니\n공식 자료를 다시 한 번 확인해 주세요.',
+      message: 'GIST 챗봇은 실수할 수 있습니다. 중요한 학사·행정 정보는 출처 원문을 확인해 주세요.',
       child: SizedBox(
         width: 32,
         height: 32,

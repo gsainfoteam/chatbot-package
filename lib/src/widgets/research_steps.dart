@@ -2,13 +2,13 @@ import 'package:flutter/material.dart';
 
 import '../config/gist_chatbot_config.dart';
 import '../state/chat_message.dart';
+import '../state/generation_progress.dart';
 import 'loading_shimmer.dart';
 
 const _researchKind = 'research';
 
 /// 서버가 research 단계를 보내지 않았을 때의 기본 문구 (웹 위젯과 동일)
 const _researchingLabel = '자료를 더 찾아보고 있어요';
-const _writingLabel = '답변을 정리하고 있어요';
 
 /// 실패해도 답변은 계속 오므로 오류색 대신 경고색
 const _warningColor = Color(0xFFD97706);
@@ -80,11 +80,7 @@ class _ResearchStepsState extends State<ResearchSteps> {
     ];
 
     if (widget.live) {
-      // research가 닫혔는데 아직 답변이 안 왔으면 답변 생성 대기 중
-      final header =
-          research == null || research.status == ResearchStepStatus.running
-          ? (research?.label ?? _researchingLabel)
-          : _writingLabel;
+      final header = generationProgressText(widget.steps);
       return Semantics(
         liveRegion: true,
         child: Column(

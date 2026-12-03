@@ -91,14 +91,14 @@ class _ScrollToBottomFace extends StatelessWidget {
           // 화살표 대신 점 애니메이션으로 생성 중임을 보여주고, 스크린 리더엔 문구로 알림.
           // 웹 위젯과 동일: 4px 점, 간격 3px, 버튼 글자색
           ? Semantics(
-              label: '답변 작성 중',
+              label: '답변 생성 중, 최신 답변으로 이동',
               child: ThinkingDots(color: colors.text, size: 4, gap: 3),
             )
           : Icon(Icons.arrow_downward_rounded, size: 16, color: colors.text),
     );
 
     return Tooltip(
-      message: '맨 아래로 이동',
+      message: generating ? '답변 생성 중, 최신 답변으로 이동' : '최신 답변으로 이동',
       child: Pressable(
         onTap: onTap,
         pressedScale: 0.92,

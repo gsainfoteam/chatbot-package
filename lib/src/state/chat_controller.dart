@@ -8,13 +8,7 @@ import '../app_id_resolver.dart';
 import '../config/gist_chatbot_config.dart';
 import '../session/session_manager.dart';
 import 'chat_message.dart';
-
-/// 조사 단계(step)가 오기 전까지 보여 주는 기본 로딩 문구.
-/// 서버가 단계를 보내면 말풍선이 이 문구 대신 단계 목록을 보여 준다.
-const _loadingMessageInitial = '자료를 찾아보는 중';
-const _loadingMessageReading = '파일을 읽어보는 중';
-const _loadingMessageThinking = '조금 더 생각 중';
-const _loadingMessageRegenerating = '답변을 다시 생성하는 중';
+import 'generation_progress.dart';
 
 /// 히스토리 조회(답변 동기화·실패 복구)의 시간 제한.
 /// 다음 질문은 이전 질문의 후속 작업이 모두 끝난 뒤에 보내므로, 조회가 응답 없이 멈춰도
@@ -61,9 +55,7 @@ class ChatController extends ChangeNotifier {
 
   final List<ChatMessage> _messages = [];
   bool _loading = false;
-  String _loadingMessage = _loadingMessageInitial;
-  Timer? _loadingPhaseTimer1;
-  Timer? _loadingPhaseTimer2;
+  String _loadingMessage = answerPreparing;
 
   /// 진행 중인 요청의 중지 토큰. 요청마다 새로 만들어 요청 키로도 쓴다:
   /// 중지된 이전 요청의 늦은 콜백이 새 요청의 상태를 건드리지 않게 구분한다.
@@ -113,24 +105,9 @@ class ChatController extends ChangeNotifier {
 
   bool get canSend => !_loading;
 
-  void _setLoading(bool value, {bool regenerating = false}) {
+  void _setLoading(bool value) {
     _loading = value;
-    _loadingPhaseTimer1?.cancel();
-    _loadingPhaseTimer2?.cancel();
-    if (value) {
-      _loadingMessage = regenerating
-          ? _loadingMessageRegenerating
-          : _loadingMessageInitial;
-      // 단계가 오지 않는 동안에만 시간에 따라 문구 변경 (3초/6초)
-      _loadingPhaseTimer1 = Timer(const Duration(seconds: 3), () {
-        _loadingMessage = _loadingMessageReading;
-        notifyListeners();
-      });
-      _loadingPhaseTimer2 = Timer(const Duration(seconds: 6), () {
-        _loadingMessage = _loadingMessageThinking;
-        notifyListeners();
-      });
-    }
+    if (value) _loadingMessage = answerPreparing;
   }
 
   /// 닫힌 뒤 도착하는 응답(히스토리 조회 등)이 알림을 보내지 않게 한다
@@ -222,11 +199,10 @@ class ChatController extends ChangeNotifier {
   }
 
   /// 스트림이 보낸 조사 단계 스냅샷을 해당 답변에 반영한다.
-  /// 단계가 오면 말풍선은 로딩 문구 대신 단계 목록을 보여 주므로 기본 문구 타이머를 멈춘다.
+  /// 컨트롤러와 단계 목록이 같은 진행 문구를 사용한다.
   void _applySteps(String messageId, List<ResearchStep> steps) {
     if (steps.isEmpty || _streamingMessageId != messageId) return;
-    _loadingPhaseTimer1?.cancel();
-    _loadingPhaseTimer2?.cancel();
+    _loadingMessage = generationProgressText(steps);
     _updateMessage(messageId, (m) => m.copyWith(steps: steps));
   }
 
@@ -510,7 +486,7 @@ class ChatController extends ChangeNotifier {
     );
     _streamingMessageId = regenId;
     _regenerationOriginal = originalMsg;
-    _setLoading(true, regenerating: true);
+    _setLoading(true);
     notifyListeners();
 
     final cancelToken = StreamCancelToken();
@@ -619,8 +595,8 @@ class ChatController extends ChangeNotifier {
           return original.copyWith(regenerationUsed: true);
         }
         final text = m.text.trim().isNotEmpty
-            ? _withNotice(m.text, '응답이 중지되었습니다')
-            : '응답이 중지되었습니다.';
+            ? _withNotice(m.text, '응답이 중지되었어요')
+            : '응답이 중지되었어요.';
         return m.copyWith(
           text: text,
           steps: api.settleRunningSteps(m.steps, ResearchStepStatus.stopped),
@@ -725,7 +701,7 @@ class ChatController extends ChangeNotifier {
       final received = _messages[idx].text;
       _messages[idx] = _messages[idx].copyWith(
         text: received.isEmpty
-            ? '죄송합니다. 응답을 받는 중 오류가 발생했습니다.'
+            ? '죄송해요. 답변을 받는 중 오류가 발생했어요. 잠시 후 다시 시도해 주세요.'
             : _markIncomplete(received),
       );
     } else {
@@ -733,7 +709,7 @@ class ChatController extends ChangeNotifier {
         ChatMessage(
           id: _uid(),
           role: MessageRole.assistant,
-          text: '죄송합니다. 메시지를 전송하는 중 오류가 발생했습니다. 다시 시도해주세요.',
+          text: '죄송해요. 답변을 받는 중 오류가 발생했어요. 잠시 후 다시 시도해 주세요.',
         ),
       );
     }
@@ -778,8 +754,6 @@ class ChatController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
-    _loadingPhaseTimer1?.cancel();
-    _loadingPhaseTimer2?.cancel();
     _cancelToken?.cancel();
     super.dispose();
   }

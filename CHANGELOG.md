@@ -1,3 +1,11 @@
+## 1.0.2
+
+- Use the current web chat logo and remove the Beta badge from the header
+- Match web progress messages to actual SSE tool activity, including parallel
+  and repeated searches; remove the timed loading phases
+- Align input hints, disclaimer, stop/error notices, and scroll-button guidance
+  with the web chat
+
 ## 1.0.1
 
 - Question limits follow the widget key. The package stores a random device id
