@@ -347,13 +347,13 @@ void main() {
               ),
               colors: colors,
               isLoadingPlaceholder: true,
-              loadingMessage: '자료를 찾아보는 중',
+              loadingMessage: '답변을 준비하고 있어요',
             ),
           ),
         ),
       );
 
-      expect(find.text('자료를 찾아보는 중'), findsOneWidget);
+      expect(find.text('답변을 준비하고 있어요'), findsOneWidget);
       await tester.pump(const Duration(seconds: 4));
     });
   });
@@ -394,7 +394,7 @@ void main() {
             ),
             colors: colors,
             isLoadingPlaceholder: loading,
-            loadingMessage: '자료를 찾아보는 중',
+            loadingMessage: '답변을 준비하고 있어요',
           ),
         ),
       ),
@@ -422,8 +422,9 @@ void main() {
         ],
       );
 
-      expect(find.text('자료를 찾아보는 중'), findsNothing);
-      expect(find.text('자료를 더 찾아보고 있어요'), findsOneWidget);
+      expect(find.text('답변을 준비하고 있어요'), findsNothing);
+      expect(find.text('관련 공지를 찾고 있어요'), findsOneWidget);
+      expect(find.text('자료를 더 찾아보고 있어요'), findsNothing);
       expect(find.text('Ziggle 공지를 찾고 있어요'), findsOneWidget);
       // 보조 문구는 끝 마침표를 떼고 보여 준다
       expect(find.text('신청 기간을 확인할게요'), findsOneWidget);
@@ -497,7 +498,7 @@ void main() {
       }
 
       // 컨트롤러가 본문 뒤에 붙이는 형식 그대로
-      for (final notice in ['응답이 중지되었습니다', '응답이 끝까지 전달되지 않았습니다']) {
+      for (final notice in ['응답이 중지되었어요', '응답이 끝까지 전달되지 않았습니다']) {
         await pumpBubble(
           tester,
           steps: const [],
@@ -527,7 +528,7 @@ void main() {
       // 서버 label은 진행 중 문구 그대로 남으므로 그대로 쓰지 않는다
       await pumpBubble(
         tester,
-        text: '응답이 중지되었습니다.',
+        text: '응답이 중지되었어요.',
         steps: [
           step(
             'research',

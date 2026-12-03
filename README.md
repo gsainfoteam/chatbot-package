@@ -10,7 +10,7 @@ A Flutter package for the GIST chatbot - the same chat experience as the web wid
 - Markdown answers with SSE streaming
 - Image attachment via camera or gallery (up to 3 static JPEG/PNG/WebP images, 10 MiB each)
 - Stop button while streaming (partial answers are kept)
-- Staged loading messages with a shimmer indicator
+- Progress messages driven by actual SSE tool activity, matching the web chat
 - Answer feedback (helpful / not helpful) with a one-time regeneration on negative feedback
 - Question-limit banner with a live countdown when a widget key's limit is reached
 - Session persistence via SharedPreferences
@@ -20,7 +20,7 @@ A Flutter package for the GIST chatbot - the same chat experience as the web wid
 
 ```yaml
 dependencies:
-  gist_chatbot_flutter: ^1.0.1
+  gist_chatbot_flutter: ^1.0.2
 ```
 
 ## Usage

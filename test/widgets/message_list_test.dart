@@ -53,8 +53,8 @@ class _FakeSessionManager extends Fake implements SessionManager {
 }
 
 const _config = GistChatbotConfig(widgetKey: 'wk_test');
-const _tooltip = '맨 아래로 이동';
-const _generatingLabel = '답변 작성 중';
+const _tooltip = '최신 답변으로 이동';
+const _generatingLabel = '답변 생성 중, 최신 답변으로 이동';
 
 /// 패널을 여러 화면 넘게 채우는 답변
 String _longAnswer(int paragraphs) =>

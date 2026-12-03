@@ -22,7 +22,7 @@ class MessageInput extends StatefulWidget {
     required this.onStop,
     required this.colors,
     this.loading = false,
-    this.placeholder = '메시지를 입력하세요',
+    this.placeholder = '이어서 질문해 주세요',
     this.enableImageAttachment = true,
     this.imagePicker,
   });

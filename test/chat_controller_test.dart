@@ -211,7 +211,7 @@ void main() {
   group('ChatController research steps', () {
     test('stores steps on the streaming answer', () async {
       await ask('장학금 신청 기간 알려줘');
-      expect(controller.loadingMessage, '자료를 찾아보는 중');
+      expect(controller.loadingMessage, '답변을 준비하고 있어요');
       expect(answer().steps, isEmpty);
 
       api.step('research', '자료를 더 찾아보고 있어요', ResearchStepStatus.running);
@@ -298,7 +298,7 @@ void main() {
       await sent;
 
       expect(controller.loading, isFalse);
-      expect(answer().text, '응답이 중지되었습니다.');
+      expect(answer().text, '응답이 중지되었어요.');
       expect(answer().steps.map((s) => s.status), [
         ResearchStepStatus.stopped,
         ResearchStepStatus.done,
@@ -331,7 +331,7 @@ void main() {
       );
       await pumpEventQueue();
       expect(api.regeneratedServerId, 'server-1');
-      expect(controller.loadingMessage, '답변을 다시 생성하는 중');
+      expect(controller.loadingMessage, '답변을 준비하고 있어요');
       expect(answer().steps, isEmpty);
 
       api.step('research', '다시 조사', ResearchStepStatus.running);
@@ -370,18 +370,47 @@ void main() {
       expect(controller.loading, isFalse);
     });
 
-    testWidgets('default loading phrases stop once a real step arrives', (
+    testWidgets('progress follows SSE activity, never elapsed time', (
       tester,
     ) async {
       sent = controller.sendMessage('질문');
       await tester.pump();
-      await tester.pump(const Duration(seconds: 3));
-      expect(controller.loadingMessage, '파일을 읽어보는 중');
+      await tester.pump(const Duration(seconds: 10));
+      expect(controller.loadingMessage, '답변을 준비하고 있어요');
 
       api.step('research', '자료를 더 찾아보고 있어요', ResearchStepStatus.running);
       await tester.pump(const Duration(seconds: 10));
-      // 6초 문구('조금 더 생각 중')로 넘어가지 않는다
-      expect(controller.loadingMessage, '파일을 읽어보는 중');
+      expect(controller.loadingMessage, '조금 더 생각하고 있어요');
+
+      api.step(
+        'docs',
+        '상세 문서 검색',
+        ResearchStepStatus.running,
+        kind: 'search_documents',
+      );
+      expect(controller.loadingMessage, '문서를 찾고 있어요');
+      api.step(
+        'docs',
+        '검색 완료',
+        ResearchStepStatus.done,
+        kind: 'search_documents',
+      );
+      expect(controller.loadingMessage, '조금 더 생각하고 있어요');
+      api.step(
+        'docs2',
+        '다시 검색',
+        ResearchStepStatus.running,
+        kind: 'search_documents',
+      );
+      expect(controller.loadingMessage, '문서를 찾고 있어요');
+      api.step(
+        'docs2',
+        '검색 실패',
+        ResearchStepStatus.failed,
+        kind: 'search_documents',
+      );
+      api.step('research', '조사 완료', ResearchStepStatus.done);
+      expect(controller.loadingMessage, '답변을 정리하고 있어요');
 
       api.finish('답변');
       await sent;
@@ -501,7 +530,7 @@ void main() {
       api.fail(ChatApiException('Not Found', statusCode: 404));
       await sent;
 
-      expect(answer().text, '죄송합니다. 응답을 받는 중 오류가 발생했습니다.');
+      expect(answer().text, '죄송해요. 답변을 받는 중 오류가 발생했어요. 잠시 후 다시 시도해 주세요.');
     });
 
     test('a stream that ends without [DONE] is shown as incomplete', () async {
@@ -538,7 +567,7 @@ void main() {
 
       expect(api.cancelToken!.isCancelled, isTrue);
       expect(controller.loading, isFalse);
-      expect(answer().text, '받은 본문\n\n*(응답이 중지되었습니다)*');
+      expect(answer().text, '받은 본문\n\n*(응답이 중지되었어요)*');
     });
 
     test('late events from a stopped request are ignored', () async {
@@ -592,7 +621,7 @@ void main() {
 
         expect(api.questions, isEmpty);
         expect(controller.loading, isFalse);
-        expect(answer().text, '응답이 중지되었습니다.');
+        expect(answer().text, '응답이 중지되었어요.');
       },
     );
 
